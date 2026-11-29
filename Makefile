@@ -1,5 +1,5 @@
 # Version of MicroDLNA, defined here only. Override: make VERSION=<x>
-VERSION := 1.2
+VERSION := 1.2.0-SNAPSHOT
 
 # Build type: dev (default) | release
 #   make BUILD=release -> -O3, LTO, -ffunction-sections -fdata-sections, --gc-sections, sans -g
