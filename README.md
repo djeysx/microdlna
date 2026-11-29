@@ -1,10 +1,13 @@
 # MicroDLNA
 
-[![CI](https://github.com/djeysx/microdlna/actions/workflows/ci.yml/badge.svg)](https://github.com/djeysx/microdlna/actions/workflows/ci.yml)
+[![CI x64](https://github.com/djeysx/microdlna/actions/workflows/ci-x64.yml/badge.svg)](https://github.com/djeysx/microdlna/actions/workflows/ci-x64.yml)
+[![CI arm64](https://github.com/djeysx/microdlna/actions/workflows/ci-arm64.yml/badge.svg)](https://github.com/djeysx/microdlna/actions/workflows/ci-arm64.yml)
+[![CI arm32v6](https://github.com/djeysx/microdlna/actions/workflows/ci-arm32v6.yml/badge.svg)](https://github.com/djeysx/microdlna/actions/workflows/ci-arm32v6.yml)
 [![License: GPL v2](https://img.shields.io/badge/license-GPLv2-blue.svg)](COPYING)
 
-A lightweight, stateless DLNA media server written in C. Point it at a folder and
-watch your videos on your TV, with no database to build and nothing to scan.
+A lightweight, stateless DLNA media server written in C, for low-resource
+devices. Point it at a folder and play your videos with VLC on your TV or
+computer, with no database to build and nothing to scan.
 
 ## Features
 
@@ -22,7 +25,22 @@ By design, MicroDLNA has:
 - no search and no custom sorting,
 - no thumbnails,
 - no format conversion: your player must support the files as they are,
+- no TV-specific DLNA profiles, because their specifications are not freely
+  available: a TV's built-in player may refuse files that VLC plays,
 - no IPv6.
+
+## Compatibility
+
+| Server platform | Status |
+|---|---|
+| Raspberry Pi, arm64 (Raspberry Pi OS) | Main target |
+| Linux, x64 | Main target |
+| Raspberry Pi, arm32v6 (BCM2835) | Secondary, build only, not tested on hardware |
+
+The recommended player is the DLNA client of **VLC**, on a TV or a computer,
+because it ignores DLNA profiles. Other DLNA clients may work.
+
+Tested with VLC, and with a TV over DLNA.
 
 ## Quick start
 
@@ -65,11 +83,6 @@ sudo systemctl restart microdlna
 ```
 
 All options are described in [Configuration](docs/CONFIGURATION.md).
-
-## Tested with
-
-- A TV, over DLNA
-- VLC
 
 ## Why this fork
 
@@ -117,8 +130,14 @@ MICRODLNAD_BIN=build/tests/functional/sanitized/microdlnad \
   build/tests/functional/bin/ftest_events renew
 ```
 
-CI runs the development build, the release build and the three test suites on
-every push and pull request.
+On every push and pull request, CI runs:
+
+- on x64 (Ubuntu): the development build, the release build and the three test
+  suites,
+- on arm64 (Debian Trixie, the base of Raspberry Pi OS): both builds, the unit
+  tests and the functional tests, without ThreadSanitizer,
+- on arm32v6 (Raspberry Pi OS, emulated ARM1176 as in the BCM2835): both builds,
+  no tests.
 
 ## Documentation
 

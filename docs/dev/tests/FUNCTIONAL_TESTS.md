@@ -24,8 +24,9 @@ chaque binaire `build/tests/functional/bin/ftest_*` contre elle.
 `TSAN_OPTIONS="halt_on_error=1 exitcode=66"` : à la première data race, le
 serveur s'arrête en erreur et le test en cours échoue. Les deux sont plus
 lents que `make check` (vrais processus, vraies sockets) : volontairement
-séparés, pas des pré-requis de `check`/`test`. La CI lance les trois suites
-dans trois jobs distincts.
+séparés, pas des pré-requis de `check`/`test`. Sur x64, la CI lance les trois
+suites dans trois jobs distincts. Sur arm64 (conteneur Debian Trixie), un seul
+job enchaîne les builds, `check` et `check-functional`, sans ThreadSanitizer.
 
 Pour déboguer un seul binaire, ou filtrer par nom de test :
 

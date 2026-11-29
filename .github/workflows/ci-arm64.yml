@@ -1,0 +1,40 @@
+name: CI arm64
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  # Debian Trixie is the base of Raspberry Pi OS: same compiler and C library
+  build-and-test-arm64:
+    runs-on: ubuntu-24.04-arm
+    container: debian:trixie
+    steps:
+      # before the checkout, which needs git to produce a real clone
+      - name: Install build tools
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends build-essential ca-certificates git perl
+
+      - uses: actions/checkout@v4
+
+      # the workspace is not owned by the container user: without this, git
+      # (used by gen_version.sh) rejects it
+      - name: Trust the workspace
+        run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
+
+      - name: Build (dev)
+        run: make
+
+      - name: Build (release)
+        run: |
+          make clean
+          make BUILD=release
+
+      - name: Unit tests
+        run: |
+          make clean
+          make check
+
+      - name: Functional tests
+        run: make check-functional

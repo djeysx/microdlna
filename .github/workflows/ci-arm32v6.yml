@@ -1,0 +1,34 @@
+name: CI arm32v6
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  # The BCM2835 (Pi 1, Zero, Zero W) is an ARMv6, which the Debian armhf port
+  # does not support: build inside Raspberry Pi OS itself, on an emulated
+  # ARM1176. Build only, the tests are not run under emulation.
+  build-arm32v6:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build on an emulated ARM1176 (dev and release)
+        # third-party action, pinned to a commit
+        uses: pguyot/arm-runner-action@45f370abd7eed1b20397277e5ec0cb0a31adb026
+        with:
+          base_image: https://downloads.raspberrypi.com/raspios_lite_armhf/images/raspios_lite_armhf-2026-10-06/2026-10-06-raspios-trixie-armhf-lite.img.xz
+          cpu: arm1176
+          image_additional_mb: 1024
+          # the image is thrown away, no need to shrink it
+          optimize_image: 'no'
+          commands: |
+            apt-get update
+            apt-get install -y --no-install-recommends build-essential git perl
+            git config --system --add safe.directory "$PWD"
+            make
+            make clean
+            make BUILD=release
+            # fail if anything newer than ARMv6 was linked into the binary
+            readelf -A build/microdlnad
+            readelf -A build/microdlnad | grep -Eq 'Tag_CPU_arch: v6(K|KZ)?$'
