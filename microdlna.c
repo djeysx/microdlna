@@ -57,6 +57,7 @@
 #include <errno.h>
 #include <getopt.h>
 #include <netinet/in.h>
+#include <netinet/tcp.h>
 #include <pwd.h>
 #include <signal.h>
 #include <stdio.h>
@@ -169,7 +170,7 @@ static int open_and_conf_http_socket(int port)
         return -1;
     }
 
-    if (listen(s, 6) < 0)
+    if (listen(s, 16) < 0)
     {
         PRINT_LOG(E_ERROR, "listen(http): %d\n", errno);
         close(s);
@@ -757,6 +758,11 @@ int main(int argc, char *const *argv)
 
             PRINT_LOG(E_DEBUG, "Accepted HTTP connection from %s:%d\n",
                       inet_ntoa_ts(clientname.sin_addr), ntohs(clientname.sin_port));
+
+            // send response headers immediately instead of waiting on Nagle
+            int one = 1;
+            if (setsockopt(shttp, IPPROTO_TCP, TCP_NODELAY, &one, sizeof(one)) < 0)
+                PRINT_LOG(E_ERROR, "setsockopt(http, TCP_NODELAY): %d\n", errno);
 
             // process a http connection
             if (!process_upnphttp_http_query(shttp, iface))
