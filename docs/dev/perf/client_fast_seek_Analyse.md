@@ -105,3 +105,20 @@ Le projet n'a aujourd'hui **aucun test automatisé** (build par `Makefile` artis
 **Vérification du harnais :** `make test` compile et exécute tous les tests sans erreur ; casser volontairement `sanitise_path` ou `readline` doit faire échouer les tests correspondants (sanity check du harnais lui-même) ; aucune dépendance système supplémentaire ne doit être nécessaire au-delà du compilateur C déjà requis pour `microdlnad`.
 
 Aucune modification de code n'a été faite à ce stade — ce document sert de base si vous souhaitez prioriser et implémenter un ou plusieurs de ces points plus tard.
+
+## Mise à jour : changements retenus
+
+**Keep-alive HTTP/1.1 écarté.** Faisable (corps de réponse déjà délimités, lecture des en-têtes en `read()` direct), mais il faudrait un thread par connexion dès l'`accept()`, une boucle de requêtes, des mutex sur `subscriberlist` *et* `notifylist` (`upnpevents.c`), et adapter les tests fonctionnels. Le gain pour VLC est probablement nul : pendant la lecture, VLC demande une plage ouverte (`Range: bytes=X-`), ne lit jamais le corps en entier et ferme donc la connexion à chaque seek. Sur un réseau local, handshake et slow-start ne coûtent que quelques ms.
+
+**Changements simples appliqués :**
+- `TCP_NODELAY` sur chaque connexion HTTP acceptée (`microdlna.c`).
+- `try_sendfile` n'est plus statique (`sendfile.c`) : une erreur `sendfile()` ne désactive plus le zero-copy pour tout le processus (un appel à `send_file()` par connexion).
+- Backlog d'écoute passé de 6 à 16 (`microdlna.c`) : évite de perdre des SYN pendant une rafale de connexions (retransmission d'environ 1 s côté client).
+
+**Envoi zero-copy (`send_file`, `sendfile.c`) corrigé :**
+- Les plages de plus de 2 Gio (film de plus de 2 Go lu depuis le début, ou seek avec plus de 2 Gio restants) n'utilisaient jamais `sendfile` (garde `SENDFILE_MAX_TRANSFER`, inutile puisque chaque appel est déjà plafonné). Elles passaient entièrement en `read`/`write` 64 KiB. Garde supprimée : vérifié sous `strace`, 3 Gio partent en 2 appels `sendfile`.
+- `ECONNRESET` (client qui ferme au seek) et `EPIPE` terminent l'envoi au lieu de basculer en read/write sur un socket mort. `EINTR` relance l'appel.
+- Fichier tronqué pendant l'envoi : avant, boucle infinie à 100 % CPU dans le repli (`read` renvoie 0, l'offset n'avance plus). Désormais, arrêt à la fin de fichier. La détection se base sur l'avancée de l'offset, parce que les wrappers macOS/BSD renvoient 0 en cas de succès.
+- Tests ajoutés dans `tests/test_sendfile.c` (fin de fichier atteinte avant la fin de plage, client déjà parti).
+
+**Si la saccade persiste :** mesurer avec `tcpdump` le délai entre la requête `GET` + `Range` et le premier octet de données. S'il est inférieur à quelques ms, la cause est côté client (`--network-caching`, demux VLC), pas côté serveur.
