@@ -18,6 +18,9 @@ Changes made in this fork of
 - Build output goes to `build/`.
 - The sample configuration puts the PID file in `/tmp`.
 - The version number is defined in the `Makefile` (`VERSION`).
+- HTTP connections set `TCP_NODELAY` so response headers are sent immediately,
+  and the listen backlog is raised from 6 to 16 to avoid dropped connections
+  during a burst of seeks.
 
 ### Fixed
 
@@ -38,6 +41,14 @@ Changes made in this fork of
 - Use-after-free at shutdown while a file transfer was still running.
 - Out-of-bounds read for short file names without an extension.
 - Out-of-bounds read when validating a short `--uuid`.
+- Videos over 2 GiB (or seeks leaving more than 2 GiB to send) never used
+  `sendfile` and fell back to 64 KiB read/write.
+- A single `sendfile` error disabled zero-copy for the whole process until
+  restart.
+- A client closing the connection (typically on a seek) triggered a fallback to
+  read/write on a dead socket.
+- A file truncated while being served made the transfer thread spin at 100 % CPU
+  forever.
 - A valid but empty Browse result got no HTTP response.
 - `--version` named the program `minidlna`.
 - Wrong program name, log levels and `--verbose` description in the manual page.
