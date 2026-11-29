@@ -28,7 +28,7 @@
 
 void print_version()
 {
-    printf("minidlna - lightweight, stateless DLNA/UPnP-AV server\n");
+    printf("MicroDLNA - lightweight, stateless DLNA/UPnP-AV server\n");
     printf("        Build date: %s\n", VERSION_DATE);
     printf("        Version   : %s (%s)\n", MICRODLNA_VERSION, VERSION_HASH);
     printf("        Branch    : %s\n", VERSION_BRANCH);

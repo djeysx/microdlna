@@ -1,15 +1,15 @@
 =head1 NAME
 
-microndla - MicroDLNA DLNA/UPnP-AV Server
+microdlnad - MicroDLNA DLNA/UPnP-AV Server
 
 =head1 SYNOPSIS
 
-B<microndla> [I<OPTIONS>] -D [B<MEDIA DIR>] -u [B<USERNAME>]
+B<microdlnad> [I<OPTIONS>] B<-D> I<media dir> [B<-u> I<user>]
 
 =head1 DESCRIPTION
 
-B<microdlna> is a lightweight, stateless DLNA/UPnP-AV server for serving files to
-televisions and other media players. It's main use is for playing videos on
+B<microdlnad> is a lightweight, stateless DLNA/UPnP-AV server for serving files to
+televisions and other media players. Its main use is for playing videos on
 players that don't support reading from network drives.
 
 =head1 OPTIONS
@@ -69,7 +69,7 @@ The path of the log file
 
 =item B<-l>,  B<--log-level> I<n>
 
-Log level can be: fatal, info, error, debug
+Log level can be: off, fatal, info, error, debug
 
 =item B<-P>,  B<--pid-file> I<path>
 
@@ -81,11 +81,11 @@ Show all log messages and don't fork. Alias for --log-level debug --foreground
 
 =item B<-v>,  B<--verbose>
 
-Enable verbose messages. Alias for --log-level verbose
+Enable verbose messages. Alias for --log-level error
 
 =item B<-S>,  B<--mode-systemd>
 
-Systemd-compatible mode: stay in forground and omit timestamps from log messages
+Systemd-compatible mode: stay in foreground and omit timestamps from log messages
 
 =item B<-g>,  B<--foreground>
 
@@ -133,9 +133,9 @@ Friendly name, defaults to the computer's host name
 
 =over
 
-=item B<microdlna> was originally developed by B<Justin Maggard>
+=item B<MicroDLNA> is based on MiniDLNA, originally developed by B<Justin Maggard>
 
-=item L<https://sourceforge.net/projects/microdlna/>
+=item L<https://sourceforge.net/projects/minidlna/>
 
 Z<>
 
