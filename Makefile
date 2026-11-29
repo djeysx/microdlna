@@ -1,3 +1,6 @@
+# Version of MicroDLNA, defined here only. Override: make VERSION=<x>
+VERSION := 1.2
+
 # Build type: dev (default) | release
 #   make BUILD=release -> -O3, LTO, -ffunction-sections -fdata-sections, --gc-sections, sans -g
 #   make               -> -O2, -g (débogage)
@@ -11,10 +14,12 @@ ICON ?= clap
 # -Werror=implicit-function-declaration: a missing #include is an error with
 # recent compilers (CI), make it one with older ones too.
 BASE_CFLAGS := --std=c11 -D_GNU_SOURCE -D_LARGEFILE_SOURCE -D_FILE_OFFSET_BITS=64 -Iicons/$(ICON) \
-               -Werror=implicit-function-declaration
-CFLAGS_DEV := $(BASE_CFLAGS) -g -O2
+               -Werror=implicit-function-declaration \
+               -DMICRODLNA_VERSION='"$(VERSION)"'
+# SAN_FLAGS: sanitizer options, set by the check-functional* targets only.
+CFLAGS_DEV := $(BASE_CFLAGS) -g -O2 $(SAN_FLAGS)
 CFLAGS_RELEASE := $(BASE_CFLAGS) -O3 -flto -ffunction-sections -fdata-sections
-LDFLAGS_DEV := -pthread
+LDFLAGS_DEV := -pthread $(SAN_FLAGS)
 LDFLAGS_RELEASE := -pthread -flto -Wl,--gc-sections
 
 ifeq ($(BUILD),release)
@@ -44,6 +49,11 @@ $(BUILD_DIR)/.icon: FORCE | $(BUILD_DIR)
 		echo "$(ICON)" > $@; \
 	fi
 
+$(BUILD_DIR)/.version: FORCE | $(BUILD_DIR)
+	@if [ ! -f $@ ] || [ "$$(cat $@)" != "$(VERSION)" ]; then \
+		echo "$(VERSION)" > $@; \
+	fi
+
 # -MMD -MP writes a .d file next to each object, listing the headers it
 # includes (see the -include below).
 $(BUILD_DIR)/%.o: %.c | $(BUILD_DIR)
@@ -53,14 +63,18 @@ $(BUILD_DIR)/%.o: %.c | $(BUILD_DIR)
 # "No rule to make target", and changing ICON must rebuild upnphttp.o.
 $(BUILD_DIR)/upnphttp.o: icons/$(ICON)/icons.h $(BUILD_DIR)/.icon
 
+# These objects embed the version: changing VERSION must rebuild them.
+$(BUILD_DIR)/upnphttp.o $(BUILD_DIR)/minissdp.o: $(BUILD_DIR)/.version
+
 -include $(OBJS:.o=.d)
 
-$(BUILD_DIR)/microdlnad: $(OBJS) version.c version.h upnphttp.h log.h gen_version.sh | $(BUILD_DIR)
+$(BUILD_DIR)/microdlnad: $(OBJS) version.c version.h upnphttp.h log.h gen_version.sh \
+                         $(BUILD_DIR)/.version | $(BUILD_DIR)
 	./gen_version.sh > $(BUILD_DIR)/version_info.h
 	$(CC) $(CFLAGS) -I$(BUILD_DIR) -o $@ $(OBJS) version.c $(LDFLAGS)
 
-$(BUILD_DIR)/microdlnad.8: microdlna.pod | $(BUILD_DIR)
-	pod2man -c multimedia -r '' microdlna.pod > $(BUILD_DIR)/microdlnad.8
+$(BUILD_DIR)/microdlnad.8: microdlna.pod $(BUILD_DIR)/.version | $(BUILD_DIR)
+	pod2man -c multimedia -r 'MicroDLNA $(VERSION)' microdlna.pod > $(BUILD_DIR)/microdlnad.8
 
 .PHONY: clean
 clean:
@@ -96,6 +110,10 @@ TEST_MODULE_OBJS := $(patsubst %.c,$(TEST_OBJ_DIR)/%.o,\
 TEST_SAN := -fsanitize=address,undefined -fno-omit-frame-pointer
 TEST_CFLAGS := $(BASE_CFLAGS) -g -O0 -I. -I$(TEST_DIR)/support $(TEST_SAN)
 TEST_LDFLAGS := -pthread $(TEST_SAN)
+
+# Same as above: the test objects that embed the version.
+$(addprefix $(TEST_OBJ_DIR)/,upnphttp.o minissdp.o test_upnphttp.o test_minissdp.o): \
+  $(BUILD_DIR)/.version
 
 $(TEST_OBJ_DIR) $(TEST_BIN_DIR):
 	mkdir -p $@
@@ -180,7 +198,7 @@ $(FTEST_BIN_DIR)/ftest_%: $(FTEST_OBJ_DIR)/ftest_%.o $(FTEST_SUPPORT_OBJS) | $(F
 .PHONY: check-functional
 check-functional: $(FTEST_BINS)
 	$(MAKE) BUILD_DIR=$(FTEST_SAN_BIN_DIR) \
-	  CFLAGS_DEV="$(CFLAGS_DEV) $(FTEST_SAN)" LDFLAGS_DEV="$(LDFLAGS_DEV) $(FTEST_SAN)" \
+	  SAN_FLAGS="$(FTEST_SAN)" \
 	  $(FTEST_SAN_BIN_DIR)/microdlnad
 	@fail=0; for t in $(FTEST_BINS); do \
 	    printf '== %s\n' "$$t"; \
@@ -201,7 +219,7 @@ FTEST_TSAN := -fsanitize=thread -fno-omit-frame-pointer
 .PHONY: check-functional-tsan
 check-functional-tsan: $(FTEST_BINS)
 	$(MAKE) BUILD_DIR=$(FTEST_TSAN_BIN_DIR) \
-	  CFLAGS_DEV="$(CFLAGS_DEV) $(FTEST_TSAN)" LDFLAGS_DEV="$(LDFLAGS_DEV) $(FTEST_TSAN)" \
+	  SAN_FLAGS="$(FTEST_TSAN)" \
 	  $(FTEST_TSAN_BIN_DIR)/microdlnad
 	@fail=0; for t in $(FTEST_BINS); do \
 	    printf '== %s\n' "$$t"; \

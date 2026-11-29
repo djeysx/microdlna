@@ -110,6 +110,8 @@ make check-functional
 make check-functional-tsan
 ```
 
+The version number is set by `VERSION` in the `Makefile`.
+
 - **Unit tests** (`make check`, alias `make test`) link individual modules
   directly, with no process and no sockets, under AddressSanitizer,
   UndefinedBehaviorSanitizer and LeakSanitizer.

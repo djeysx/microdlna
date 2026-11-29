@@ -3,7 +3,7 @@
 Changes made in this fork of
 [microdlna](https://github.com/mjfwalsh/microdlna).
 
-## Unreleased
+## 1.2
 
 ### Added
 
@@ -17,6 +17,7 @@ Changes made in this fork of
 - The `configure.sh` step is gone: run `make` directly.
 - Build output goes to `build/`.
 - The sample configuration puts the PID file in `/tmp`.
+- The version number is defined in the `Makefile` (`VERSION`).
 
 ### Fixed
 
@@ -38,6 +39,8 @@ Changes made in this fork of
 - Out-of-bounds read for short file names without an extension.
 - Out-of-bounds read when validating a short `--uuid`.
 - A valid but empty Browse result got no HTTP response.
+- `--version` named the program `minidlna`.
+- Wrong program name, log levels and `--verbose` description in the manual page.
 
 ## 1.1
 
