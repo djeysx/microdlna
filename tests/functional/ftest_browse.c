@@ -1,8 +1,8 @@
 /* SOAP Browse against a real microdlnad instance: the listing a control
  * point actually gets (ordering, filtering, sub-folders, pagination,
  * escaping of odd file names, URLs that really download), and the
- * "stateless, derived from the filesystem on every request" design
- * (docs/ARCHITECTURE.md) for the running binary.
+ * "stateless, derived from the filesystem on every request" design for the
+ * running binary.
  *
  * The DIDL-Lite document is sent XML-escaped inside the SOAP <Result>
  * element, and the names inside it are escaped once more

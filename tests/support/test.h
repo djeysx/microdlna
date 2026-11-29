@@ -6,7 +6,7 @@
  * registered test and reports failures as "file:line: message".
  *
  * No external dependency (consistent with the project's "libc/pthreads/POSIX
- * only" policy, see docs/ARCHITECTURE.md).
+ * only" policy).
  */
 
 #include <stdio.h>

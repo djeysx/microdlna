@@ -1,6 +1,6 @@
 /* Tests for utils.c. #include's the module directly to also reach its
  * static helpers (needs_escaping, convert_hex); utils.o is excluded from
- * this binary's link (see Makefile / docs/dev/TESTS.md). */
+ * this binary's link (see Makefile). */
 
 #include "../utils.c"
 

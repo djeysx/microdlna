@@ -360,7 +360,7 @@ TEST(symlink_to_a_file_outside_media_dir_is_served)
 {
     /* characterisation, not an endorsement: serve_file() resolves the path
      * with stat()/open(), which follow symlinks, so a link placed inside
-     * media_dir exposes its target (see docs/dev/FUNCTIONAL_TESTS.md) */
+     * media_dir exposes its target */
     const char *root = ftest_mkdir();
     const char *outside = ftest_mkdir();
     ftest_mkfile_pattern(outside, "secret.mp4", 42);

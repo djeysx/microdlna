@@ -3,7 +3,7 @@
  * readline(). upnphttp.o is excluded from this binary's link.
  *
  * parse_http_header()/readline() are internal (static) helpers, reached
- * only via "#include ../upnphttp.c" (see docs/dev/TESTS.md).
+ * only via "#include ../upnphttp.c".
  */
 
 #include "../upnphttp.c"
@@ -301,8 +301,7 @@ TEST(get_srt_path_extension_longer_than_window_returns_null)
 
 /* ---- readline ------------------------------------------------------------
  * Pins the current contract (no distinction between "clean EOF" and other
- * failures): the upcoming keep-alive refactor
- * (docs/dev/client_fast_seek_Analyse.md §1a) is expected to change this. */
+ * failures): the upcoming keep-alive refactor is expected to change this. */
 
 TEST(readline_reads_up_to_crlf)
 {
