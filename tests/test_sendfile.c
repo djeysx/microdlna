@@ -5,6 +5,7 @@
 
 #include "../sendfile.c"
 
+#include <signal.h>
 #include <sys/socket.h>
 
 #include "test.h"
@@ -113,5 +114,43 @@ TEST(send_file_exact_byte_count_for_larger_payload)
 
     free(got);
     close(sv[1]);
+    close(src);
+}
+
+/* Range past the end of the file (file truncated while serving): send_file
+ * must stop at EOF instead of spinning forever. */
+TEST(send_file_stops_at_eof_when_range_exceeds_file)
+{
+    int sv[2];
+    socketpair(AF_UNIX, SOCK_STREAM, 0, sv);
+    int src = fd_from_bytes("0123456789", 10);
+
+    send_file(sv[0], src, 0, 99);
+    close(sv[0]);
+
+    size_t got_len;
+    char *got = read_all(sv[1], &got_len);
+    ASSERT_INT_EQ((long long)got_len, 10);
+    ASSERT_MEM_EQ(got, "0123456789", 10);
+
+    free(got);
+    close(sv[1]);
+    close(src);
+}
+
+/* Client gone (e.g. VLC closing the connection on a seek): send_file must
+ * return instead of falling back to writing on a dead socket. */
+TEST(send_file_returns_when_peer_closed)
+{
+    signal(SIGPIPE, SIG_IGN);
+
+    int sv[2];
+    socketpair(AF_UNIX, SOCK_STREAM, 0, sv);
+    int src = fd_from_bytes("0123456789", 10);
+    close(sv[1]);
+
+    send_file(sv[0], src, 0, 9);
+
+    close(sv[0]);
     close(src);
 }

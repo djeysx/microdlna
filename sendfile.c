@@ -82,52 +82,49 @@ static inline int sys_sendfile(int sock, int sendfd, off_t *offset, off_t len)
 
 
 
-/* Skip sendfile for transfers larger than 2GB; use read/write to avoid
- * kernel/fs issues (e.g. sendfile returning 0 or -1 with large count). */
-#define SENDFILE_MAX_TRANSFER ((off_t)2147483647)
-
 void send_file(int socketfd, int sendfd, off_t offset, off_t end_offset)
 {
     off_t send_size;
     off_t ret;
 
 #if defined(HAVE_SYS_SENDFILE)
-    static int try_sendfile = 1;
-    off_t total = end_offset - offset + 1;
-
-    if (try_sendfile && total <= SENDFILE_MAX_TRANSFER)
+    /* Ranges of any size go through sendfile: each call is capped at
+     * MAX_BUFFER_SIZE and offsets are 64-bit (_FILE_OFFSET_BITS=64). */
+    while (offset <= end_offset)
     {
-        while (offset <= end_offset)
+        send_size = end_offset - offset + 1;
+        if (send_size > MAX_BUFFER_SIZE)
+            send_size = MAX_BUFFER_SIZE;
+
+        PRINT_LOG(E_DEBUG, "sendfile range %jd to %jd\n", (intmax_t)offset,
+                  (intmax_t)send_size);
+        off_t before = offset;
+        ret = sys_sendfile(socketfd, sendfd, &offset, (size_t)send_size);
+        if (ret == -1 && offset == before)
         {
-            send_size = end_offset - offset + 1;
-            if (send_size > MAX_BUFFER_SIZE)
-                send_size = MAX_BUFFER_SIZE;
+            if (errno == EINTR)
+                continue;
 
-            PRINT_LOG(E_DEBUG, "sendfile range %jd to %jd\n", (intmax_t)offset,
-                      (intmax_t)send_size);
-            ret = sys_sendfile(socketfd, sendfd, &offset, (size_t)send_size);
-            if (ret == -1)
-            {
-                /* Client closed connection */
-                if (errno == EPIPE)
-                    break;
+            /* Client closed connection (typically on a seek): nothing more to do */
+            if (errno == EPIPE || errno == ECONNRESET)
+                return;
 
-                PRINT_LOG(E_DEBUG, "sendfile error :: error no. %d\n", errno);
-                /* Fall back to read/write on any sendfile error. */
-                goto fallback;
-            }
-            if (ret == 0)
-            {
-                /* No progress (e.g. socket buffer full or kernel quirk). Avoid infinite loop. */
-                PRINT_LOG(E_DEBUG, "sendfile returned 0, falling back to read/write\n");
-                goto fallback;
-            }
+            PRINT_LOG(E_DEBUG, "sendfile error :: error no. %d\n", errno);
+            /* Fall back to read/write on any other sendfile error. */
+            goto fallback;
         }
-        return;
+        if (offset == before)
+        {
+            /* No progress without error: end of file reached before end_offset
+             * (file truncated while serving). Nothing left to read. */
+            PRINT_LOG(E_DEBUG, "sendfile reached EOF at %jd before %jd\n",
+                      (intmax_t)offset, (intmax_t)end_offset);
+            return;
+        }
+    }
+    return;
 
 fallback:
-        try_sendfile = 0;
-    }
 #endif
 
     /* Fall back to regular I/O */
@@ -145,11 +142,13 @@ fallback:
         if (ret == -1)
         {
             PRINT_LOG(E_DEBUG, "read error :: error no. %d\n", errno);
-            if (errno == EAGAIN)
+            if (errno == EAGAIN || errno == EINTR)
                 continue;
             else
                 break;
         }
+        if (ret == 0)
+            break;              /* EOF before end_offset: file truncated */
         ret = write(socketfd, buf, ret);
         if (ret == -1)
         {
