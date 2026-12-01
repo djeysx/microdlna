@@ -49,6 +49,9 @@ static const char *level_name[] = {
 
 void log_err(enum LogLevel level, const char *fname, int lineno, char *fmt, ...)
 {
+    // keep the lines of concurrent threads from interleaving
+    flockfile(stderr);
+
     // timestamp
     if (!mode_systemd)
     {
@@ -67,6 +70,8 @@ void log_err(enum LogLevel level, const char *fname, int lineno, char *fmt, ...)
     va_start(ap, fmt);
     vfprintf(stderr, fmt, ap);
     va_end(ap);
+
+    funlockfile(stderr);
 }
 
 void set_debug_level(const char *new_level)

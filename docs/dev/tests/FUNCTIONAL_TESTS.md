@@ -57,7 +57,8 @@ tests/functional/
 ├── ftest_events.c        # GENA SUBSCRIBE/renew/UNSUBSCRIBE/NOTIFY
 ├── ftest_config.c        # fichier -f et options CLI visibles/invalides
 ├── ftest_boundaries.c    # paramètres hors bornes
-├── ftest_concurrency.c   # max_connections, requêtes concurrentes
+├── ftest_concurrency.c   # max_connections, requêtes concurrentes,
+│                           client muet, Browse pendant saturation
 ├── ftest_lifecycle.c     # SIGTERM, SIGINT, SIGHUP, arrêt pendant transfert
 └── ftest_ssdp.c          # M-SEARCH multicast via lo
 ```

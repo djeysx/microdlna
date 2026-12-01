@@ -38,7 +38,11 @@ int open_ssdp_receive_socket(void);
 
 int open_ssdp_notify_socket(struct lan_addr_s *iface, int sssdp);
 
+/* Sends the ssdp:alive burst twice, sleeping 200 ms in between. */
 void send_ssdp_notifies(int s, const char *host);
+
+/* Sends the ssdp:alive burst once, without sleeping. */
+void send_ssdp_notifies_once(int s, const char *host);
 
 void process_ssdp_request(int s);
 

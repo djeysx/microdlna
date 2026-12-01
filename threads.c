@@ -20,6 +20,7 @@
  */
 
 #include <errno.h>
+#include <malloc.h>
 #include <stdio.h>
 #include <string.h>
 #include <pthread.h>
@@ -29,7 +30,13 @@
 #include "globalvars.h"
 #include "log.h"
 
+/* Connection threads: one per accepted HTTP connection, capped at
+ * max_connections + CONTROL_RESERVE so that browsing and descriptions keep
+ * working while max_connections media transfers are running. */
 static int active_threads = 0;
+
+/* Media transfers (serve_file), capped at max_connections. */
+static int active_transfers = 0;
 
 static pthread_mutex_t lock;
 static pthread_cond_t no_active_threads = PTHREAD_COND_INITIALIZER;
@@ -49,10 +56,10 @@ int create_thread(void *(*start_routine)(void *), void *arg)
 {
     pthread_mutex_lock(&lock);
 
-    if (active_threads >= max_connections)
+    if (active_threads >= max_connections + CONTROL_RESERVE)
     {
-        PRINT_LOG(E_ERROR, "Exceeded max connections [%d], not threading\n",
-                  max_connections);
+        PRINT_LOG(E_ERROR, "Exceeded max threads [%d], not threading\n",
+                  max_connections + CONTROL_RESERVE);
         pthread_mutex_unlock(&lock);
         return -1;
     }
@@ -75,11 +82,53 @@ int create_thread(void *(*start_routine)(void *), void *arg)
     return r;
 }
 
+int acquire_transfer_slot(void)
+{
+    int r = 0;
+
+    pthread_mutex_lock(&lock);
+    if (active_transfers >= max_connections)
+    {
+        PRINT_LOG(E_ERROR, "Exceeded max connections [%d], refusing transfer\n",
+                  max_connections);
+        r = -1;
+    }
+    else
+        active_transfers++;
+    pthread_mutex_unlock(&lock);
+
+    return r;
+}
+
+void release_transfer_slot(void)
+{
+    pthread_mutex_lock(&lock);
+    active_transfers--;
+    pthread_mutex_unlock(&lock);
+}
+
+/* Real stack use of a connection thread is around 10 KiB (deepest frame:
+ * a PATH_MAX buffer plus vfprintf); sanitizers inflate frames a lot. */
+#if defined(__SANITIZE_ADDRESS__) || defined(__SANITIZE_THREAD__)
+#define THREAD_STACK_SIZE (2 * 1024 * 1024)
+#else
+#define THREAD_STACK_SIZE (256 * 1024)
+#endif
+
 void init_threads(void)
 {
+#ifdef M_ARENA_MAX
+    /* glibc gives each thread its own malloc arena by default; memory a
+     * thread frees there (a large directory listing) often stays resident.
+     * Threads allocate little here: one shared arena keeps the footprint
+     * of the single-threaded design. */
+    mallopt(M_ARENA_MAX, 1);
+#endif
+
     pthread_mutex_init(&lock, NULL);
     pthread_attr_init(&thread_attrs);
     pthread_attr_setdetachstate(&thread_attrs, PTHREAD_CREATE_DETACHED);
+    pthread_attr_setstacksize(&thread_attrs, THREAD_STACK_SIZE);
 }
 
 int wait_for_threads(int timeout_s)

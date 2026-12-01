@@ -394,7 +394,7 @@ static void print_xml_directory_listing(struct upnphttp *h,
                             entries[i]->mime->sub_type,
                             ":DLNA.ORG_OP=01;DLNA.ORG_CI=0;DLNA.ORG_FLAGS="
                             "01700000000000000000000000000000\"&gt;http://",
-                            get_interface_ip_str(h->iface),
+                            h->iface_ip,
                             listening_port_str,
                             "/MediaItems/",
                             url_escaped_dirpath,

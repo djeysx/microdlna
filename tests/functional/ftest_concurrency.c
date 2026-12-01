@@ -1,7 +1,8 @@
-/* Limits of the threading model, around max_connections (threads.c:
- * create_thread() refuses to spawn once active_threads reaches
- * max_connections, and send_resp_dlnafile() turns that refusal into a 500,
- * upnphttp.c). */
+/* Limits of the threading model: every HTTP connection is served by a
+ * thread of its own (upnphttp.c start_http_connection()), media transfers are
+ * capped at max_connections (threads.c acquire_transfer_slot(), turned into
+ * a 500 by send_resp_dlnafile()), and other requests keep working while
+ * that cap is reached (CONTROL_RESERVE extra threads). */
 
 #include <pthread.h>
 #include <stdio.h>
@@ -55,8 +56,8 @@ TEST(max_connections_limit_returns_500_once_saturated_then_recovers)
 
     /* Confirm both transfers actually started -- headers for a file
      * response are only sent from inside serve_file(), i.e. after
-     * create_thread() already succeeded (upnphttp.c), so seeing "200"
-     * here means active_threads is already at 2. Deliberately never read
+     * acquire_transfer_slot() already succeeded (upnphttp.c), so seeing
+     * "200" here means active_transfers is already at 2. Deliberately never read
      * past the headers: the server's write()/sendfile() will then block
      * once the kernel socket buffers fill, since nothing drains the rest
      * of the 4MB body -- that's what pins active_threads at the limit
@@ -169,5 +170,97 @@ TEST(many_concurrent_short_requests_do_not_crash_or_leak)
     /* A real leak or UB triggered by concurrent traffic would make the
      * ASan/UBSan-instrumented server exit non-zero here instead of
      * cleanly (see check-functional's sanitized build). */
+    ASSERT_TRUE(mdlna_stop(&proc));
+}
+
+static double now_s(void)
+{
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return (double)ts.tv_sec + (double)ts.tv_nsec / 1e9;
+}
+
+TEST(silent_client_does_not_delay_other_requests)
+{
+    const char *root = ftest_mkdir();
+
+    int port = ftest_alloc_port();
+    struct mdlna_proc proc;
+    mdlna_start(&proc, root, port, NULL);
+
+    /* connects but never sends its request: the server waits up to 20 s
+     * (SO_RCVTIMEO) for it -- in that connection's thread only */
+    int silent = http_connect(port);
+    ASSERT_TRUE(silent >= 0);
+    struct timespec settle = { .tv_sec = 0, .tv_nsec = 100 * 1000 * 1000 };
+    nanosleep(&settle, NULL);
+
+    char req[256];
+    snprintf(req, sizeof(req), "GET /rootDesc.xml HTTP/1.1\r\nHost: 127.0.0.1:%d\r\n\r\n",
+             port);
+
+    double start = now_s();
+    struct http_response resp;
+    ASSERT_INT_EQ(http_do_request(port, req, strlen(req), &resp), 0);
+    double elapsed = now_s() - start;
+
+    ASSERT_INT_EQ(resp.status, 200);
+    http_response_free(&resp);
+    ASSERT_TRUE(elapsed < 2.0);
+
+    close(silent);
+    ASSERT_TRUE(mdlna_stop(&proc));
+}
+
+TEST(browse_still_answers_while_transfers_are_saturated)
+{
+    const char *root = ftest_mkdir();
+    ftest_mkfile_pattern(root, "big.mp4", BIG_FILE_SIZE);
+
+    int port = ftest_alloc_port();
+    const char *extra_args[] = { "-c", "2", NULL };
+    struct mdlna_proc proc;
+    mdlna_start(&proc, root, port, extra_args);
+
+    char req[256];
+    snprintf(req, sizeof(req), "GET /MediaItems/big.mp4 HTTP/1.1\r\nHost: 127.0.0.1:%d\r\n\r\n",
+             port);
+
+    /* two transfers pinned by never reading their body (see above) */
+    int fd_a = http_connect(port);
+    int fd_b = http_connect(port);
+    ASSERT_TRUE(fd_a >= 0);
+    ASSERT_TRUE(fd_b >= 0);
+    ASSERT_INT_EQ(write_all(fd_a, req, strlen(req)), 0);
+    ASSERT_INT_EQ(write_all(fd_b, req, strlen(req)), 0);
+    ASSERT_INT_EQ(http_read_status_only(fd_a), 200);
+    ASSERT_INT_EQ(http_read_status_only(fd_b), 200);
+
+    const char *body =
+        "<?xml version=\"1.0\"?>"
+        "<s:Envelope xmlns:s=\"http://schemas.xmlsoap.org/soap/envelope/\"><s:Body>"
+        "<u:Browse xmlns:u=\"urn:schemas-upnp-org:service:ContentDirectory:1\">"
+        "<ObjectID>0</ObjectID><BrowseFlag>BrowseDirectChildren</BrowseFlag>"
+        "<Filter>*</Filter><StartingIndex>0</StartingIndex>"
+        "<RequestedCount>10</RequestedCount><SortCriteria></SortCriteria>"
+        "</u:Browse></s:Body></s:Envelope>";
+    char browse[2048];
+    int n = snprintf(browse, sizeof(browse),
+        "POST /ctl/ContentDir HTTP/1.1\r\n"
+        "Host: 127.0.0.1:%d\r\n"
+        "SOAPAction: \"urn:schemas-upnp-org:service:ContentDirectory:1#Browse\"\r\n"
+        "Content-Type: text/xml; charset=\"utf-8\"\r\n"
+        "Content-Length: %d\r\n"
+        "\r\n%s",
+        port, (int)strlen(body), body);
+
+    struct http_response resp;
+    ASSERT_INT_EQ(http_do_request(port, browse, (size_t)n, &resp), 0);
+    ASSERT_INT_EQ(resp.status, 200);
+    ASSERT_TRUE(resp.body && strstr(resp.body, "big.mp4") != NULL);
+    http_response_free(&resp);
+
+    close(fd_a);
+    close(fd_b);
     ASSERT_TRUE(mdlna_stop(&proc));
 }

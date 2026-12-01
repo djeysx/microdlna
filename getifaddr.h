@@ -51,7 +51,9 @@ void set_uuid_value(void);
 
 void reload_ifaces(int reload, int sssdp);
 
-void send_all_ssdp_notifies(void);
+/* One ssdp:alive burst on every interface; the main loop repeats it
+ * 200 ms later without sleeping. */
+void send_all_ssdp_notifies_once(void);
 
 void send_all_ssdp_goodbyes(void);
 

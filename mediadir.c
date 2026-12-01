@@ -27,6 +27,7 @@
  * POSSIBILITY OF SUCH DAMAGE.
  */
 
+#include <pthread.h>
 #include <stdlib.h>
 #include <unistd.h>
 #include <string.h>
@@ -35,15 +36,24 @@
 #include "utils.h"
 #include "globalvars.h"
 
+/* Called by connection threads: the first successful call replaces
+ * media_dir with its real path, hence the lock. Every call then changes to
+ * the same absolute directory, which concurrent threads can do safely. */
 int chdir_to_media_dir(void)
 {
+    static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
     static int is_real = 0;
+
+    pthread_mutex_lock(&lock);
 
     if (!is_real)
     {
         char *new_media_dir = realpath(media_dir, NULL);
         if (!new_media_dir)
+        {
+            pthread_mutex_unlock(&lock);
             return -1;
+        }
 
         // probably unnecessary
         safe_realloc((void **)&new_media_dir, strlen(new_media_dir) + 1);
@@ -53,5 +63,8 @@ int chdir_to_media_dir(void)
         is_real = 1;
     }
 
-    return chdir(media_dir);
+    int r = chdir(media_dir);
+
+    pthread_mutex_unlock(&lock);
+    return r;
 }

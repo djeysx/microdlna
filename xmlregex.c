@@ -55,6 +55,7 @@ enum ChunkMode
 struct cursor
 {
     int fd;
+    struct httpbuf *in;         /* bytes already received with the headers come first */
     int bytes_left;
     int chunked;
 };
@@ -70,6 +71,13 @@ static inline int is_greater_than_sign_or_white_space(char c)
     return c == ' ' || c == '>' || c == '\t' || c == '\r' || c == '\n';
 }
 
+/* next raw byte of the body, '\0' on end of stream or error */
+static char next_byte(struct cursor *xml)
+{
+    int c = httpbuf_getc(xml->in, xml->fd);
+    return c < 0 ? '\0' : (char)c;
+}
+
 static char read_char(struct cursor *xml)
 {
     char buf[4];
@@ -82,10 +90,7 @@ static char read_char(struct cursor *xml)
             return '\0';
 
         case MIDDLE_CHUNK:
-            if (read(xml->fd, &buf[0], 2) != 2)
-                return '\0';
-
-            if (buf[0] != '\r' || buf[1] != '\n')
+            if (next_byte(xml) != '\r' || next_byte(xml) != '\n')
                 return '\0';
             break;
 
@@ -99,7 +104,8 @@ static char read_char(struct cursor *xml)
         int i = 0;
         while (i < 4)
         {
-            if (read(xml->fd, &buf[i], 1) != 1)
+            buf[i] = next_byte(xml);
+            if (buf[i] == '\0')
                 return '\0';
             if (buf[i] == '\r')
                 break;
@@ -113,7 +119,7 @@ static char read_char(struct cursor *xml)
         if (endptr == &buf[0] || *endptr != '\r')
             return '\0';
 
-        if (read(xml->fd, &buf[0], 1) != 1 || buf[0] != '\n' || chunklen < 1
+        if (next_byte(xml) != '\n' || chunklen < 1
             || chunklen > 2048)
             return '\0';
 
@@ -121,10 +127,7 @@ static char read_char(struct cursor *xml)
     }
 
     xml->bytes_left--;
-    if (read(xml->fd, &buf[0], 1) == 1)
-        return buf[0];
-    else
-        return '\0';
+    return next_byte(xml);
 }
 
 static void process_name_value_pair(struct upnphttp *h, const char *name,
@@ -156,6 +159,7 @@ void process_post_content(struct upnphttp *h)
     struct cursor xml;
 
     xml.fd = h->fd;
+    xml.in = &h->rbuf;
     if (h->reqflags & FLAG_CHUNKED)
     {
         xml.chunked = FIRST_CHUNK;

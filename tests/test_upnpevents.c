@@ -183,7 +183,7 @@ static void event_req_init(struct event_req *r, const char *path, const char *ca
     memset(&r->h, 0, sizeof(r->h));
     r->c = capture_open();
     r->h.st = &r->c->st;
-    r->h.iface = -1;
+    strcpy(r->h.iface_ip, "127.0.0.1");
     r->h.path = strdup(path);
     r->h.req_callback = callback ? strdup(callback) : NULL;
     r->h.req_nt = nt ? strdup(nt) : NULL;

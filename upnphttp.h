@@ -53,6 +53,9 @@
  */
 
 #include <stdint.h>
+#include <netinet/in.h>
+
+#include "httpbuf.h"
 
 struct stream;
 
@@ -88,7 +91,13 @@ struct upnphttp
 {
     struct stream *st;
     int fd;
-    int iface;
+    /* IP of the interface the client reached, copied at accept() time so
+     * that worker threads never read the interface table (rewritten on
+     * SIGHUP by the main loop) */
+    char iface_ip[INET_ADDRSTRLEN];
+
+    /* buffered reads of the request (headers then body) */
+    struct httpbuf rbuf;
 
     /* request */
     enum HttpCommands req_command;
@@ -132,7 +141,10 @@ struct upnphttp
 #define FLAG_XFERBACKGROUND     0x00004000
 #define FLAG_CAPTION            0x00008000
 
-int process_upnphttp_http_query(int s, int iface);
+/* Hands an accepted connection over to a new thread that reads the request,
+ * answers it and closes the socket. Returns -1 (socket left open) if no
+ * thread could be started. */
+int start_http_connection(int s, const char *iface_ip);
 
 void send_http_headers(struct upnphttp *h, int respcode, const char *respmsg);
 

@@ -254,7 +254,7 @@ static void send_ssdp_response(int s, struct sockaddr_in sockname, int st_no,
         PRINT_LOG(E_ERROR, "sendto(udp): %d\n", errno);
 }
 
-void send_ssdp_notifies(int s, const char *host)
+void send_ssdp_notifies_once(int s, const char *host)
 {
     struct sockaddr_in sockname;
     char bufr[400];
@@ -264,11 +264,7 @@ void send_ssdp_notifies(int s, const char *host)
     sockname.sin_port = htons(ssdp_port);
     sockname.sin_addr.s_addr = inet_addr(ssdp_mcast_addr);
 
-    for (int dup = 0; dup < 2; dup++)
     {
-        if (dup)
-            microsleep(200000);
-
         for (int i = 0; known_service_types[i]; i++)
         {
             int l = snprintf(bufr, sizeof(bufr),
@@ -302,6 +298,14 @@ void send_ssdp_notifies(int s, const char *host)
                 PRINT_LOG(E_ERROR, "sendto(udp_notify=%d, %s): %d\n", s, host, errno);
         }
     }
+}
+
+/* UDP is lossy: the burst is sent twice, 200 ms apart */
+void send_ssdp_notifies(int s, const char *host)
+{
+    send_ssdp_notifies_once(s, host);
+    microsleep(200000);
+    send_ssdp_notifies_once(s, host);
 }
 
 /* ProcessSSDPRequest()

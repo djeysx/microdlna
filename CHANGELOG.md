@@ -21,6 +21,19 @@ Changes made in this fork of
 - HTTP connections set `TCP_NODELAY` so response headers are sent immediately,
   and the listen backlog is raised from 6 to 16 to avoid dropped connections
   during a burst of seeks.
+- Every HTTP connection is served by a thread of its own: a slow client, a
+  client that connects without sending its request, or a Browse of a large
+  directory on a slow disk no longer stalls the other clients, discovery or
+  events. `max_connections` now caps file transfers only; browsing and
+  descriptions keep working when that cap is reached (4 extra threads at
+  most). Directory scans still run one at a time, so memory use stays that
+  of a single listing.
+- HTTP requests are read in blocks instead of one byte per system call (a
+  Browse request went from about 390 `read` calls to 1).
+- The second SSDP announcement burst no longer blocks the server for 200 ms
+  per interface.
+- Thread stacks are 256 KiB instead of 8 MiB, and glibc uses a single malloc
+  arena, to keep the memory footprint low.
 
 ### Fixed
 
@@ -50,6 +63,8 @@ Changes made in this fork of
 - A file truncated while being served made the transfer thread spin at 100 % CPU
   forever.
 - A valid but empty Browse result got no HTTP response.
+- A request with an invalid or out-of-bounds `Range` closed the file twice,
+  which could close a descriptor just reused by another connection.
 - `--version` named the program `minidlna`.
 - Wrong program name, log levels and `--verbose` description in the manual page.
 

@@ -107,7 +107,8 @@ Interfaces to listen on, default: all
 
 =item B<-c>,  B<--max-connections> I<n>
 
-Maximal number of concurrent connections
+Maximal number of concurrent file transfers. Browsing and other requests
+remain possible while that many transfers are running.
 
 =back
 

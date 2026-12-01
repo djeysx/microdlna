@@ -53,6 +53,10 @@
 
 struct upnphttp;
 
+/* fn is called (from a connection thread) after a subscription is added,
+ * to wake the main loop so that it sends the initial event at once. */
+void upnpevents_set_wakeup(void (*fn)(void));
+
 void clear_upnpevent_subscribers(void);
 
 void upnpevents_selectfds(fd_set *readset, fd_set *writeset, int *max_fd);

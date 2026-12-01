@@ -43,7 +43,7 @@ de modifier le `Makefile`**, seulement de relancer `make check`.
 ## Convention : accéder aux fonctions `static`
 
 Beaucoup de fonctions intéressantes à tester sont `static` (`parse_http_header`,
-`readline`, `get_srt_path`, `xml_escape_double`, `validate_uuid`...). Plutôt
+`get_srt_path`, `xml_escape_double`, `validate_uuid`...). Plutôt
 que de les exposer dans un `.h` ou d'ajouter une macro `#ifdef TESTING`
 (qui changerait le code de production pour les besoins des tests), chaque
 fichier `tests/test_<module>.c` fait :

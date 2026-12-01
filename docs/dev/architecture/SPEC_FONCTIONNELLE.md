@@ -170,7 +170,7 @@ Les fichiers dont l’extension n’est pas reconnue sont **ignorés** dans le l
 - **Un seul répertoire média** par instance.
 - **Pas de cache** : chaque Browse lit le système de fichiers à la demande.
 - **Pas de transcodage** : les clients doivent accepter les formats natifs.
-- **Threads** : une connexion HTTP par requête (thread dédié pour le transfert de fichier), plafonnée par `max_connections`.
+- **Threads** : une connexion HTTP par requête, traitée dans un thread dédié ; `max_connections` plafonne les transferts de fichiers simultanés, 4 threads supplémentaires restant disponibles pour la navigation et les descriptions.
 - **Build** : C11, pthreads, compilation via GNU `make` (pas de dépendances externes au-delà de la libc et des headers POSIX/Linux).
 
 ---

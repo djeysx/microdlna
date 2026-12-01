@@ -297,10 +297,10 @@ void reload_ifaces(int reload, int sssdp)
 }
 
 
-void send_all_ssdp_notifies(void)
+void send_all_ssdp_notifies_once(void)
 {
     for (int i = 0; i < n_lan_addr; i++)
-        send_ssdp_notifies(lan_addr[i].snotify, lan_addr[i].str);
+        send_ssdp_notifies_once(lan_addr[i].snotify, lan_addr[i].str);
 }
 
 void send_all_ssdp_goodbyes(void)

@@ -93,7 +93,7 @@
 static void send_resp_icon(struct upnphttp *);
 static void send_resp_dlnafile(struct upnphttp *);
 
-static struct upnphttp *init_upnphttp_struct(int s, int iface)
+static struct upnphttp *init_upnphttp_struct(int s, const char *iface_ip)
 {
     if (s < 0)
         return NULL;
@@ -103,7 +103,7 @@ static struct upnphttp *init_upnphttp_struct(int s, int iface)
     memset(ret, 0, sizeof(struct upnphttp));
 
     ret->fd = s;
-    ret->iface = iface;
+    strxcpy(ret->iface_ip, iface_ip, sizeof(ret->iface_ip));
     ret->requested_count = -1;
     ret->st = sdopen(s);
     if (!ret->st)
@@ -228,14 +228,13 @@ static void parse_http_header(struct upnphttp *h, char *name, char *value, int l
 
         if (listening_port == 80)
         {
-            strxcpy(expected_host, get_interface_ip_str(h->iface), 30);
+            strxcpy(expected_host, h->iface_ip, 30);
             expected_len = strlen(expected_host);
         }
         else
         {
             expected_len = (size_t)snprintf(expected_host, 30, "%s:%d",
-                                           get_interface_ip_str(h->iface),
-                                           listening_port);
+                                           h->iface_ip, listening_port);
         }
 
         if (expected_len > 0 && expected_len < 30
@@ -355,47 +354,32 @@ static void send_xml_desc(struct upnphttp *h, void(func) (struct stream *))
     }
 }
 
-static int readline(int fd, char *buf, int limit)
-{
-    int len = 0;
-
-    while (len < limit && read(fd, buf, 1) > 0)
-    {
-        if (*buf == '\r')
-        {
-            *buf = '\0';
-
-            char next;
-            if (read(fd, &next, 1) > 0 && next == '\n')
-                return len;
-            else
-                return -1;
-        }
-
-        buf++;
-        len++;
-    }
-    return -1;
-}
-
-/* Parse and process Http Query
- * called once all the HTTP headers have been received. */
-int process_upnphttp_http_query(int s, int iface)
+/* Reads, parses and answers one HTTP request, then closes the connection.
+ * Runs in the connection's own thread (see start_http_connection). */
+static void process_upnphttp_http_query(int s, const char *iface_ip)
 {
     // allocate a struct
-    struct upnphttp *h = init_upnphttp_struct(s, iface);
+    struct upnphttp *h = init_upnphttp_struct(s, iface_ip);
 
     if (!h)
-        goto close;
+    {
+        close(s);
+        return;
+    }
 
-    // set a 20 second timeout for activity on incoming connections
+    // set a 20 second timeout for activity on incoming connections, both
+    // ways: a client that neither sends its request nor reads its response
+    // must not hold this thread forever (serve_file lifts the send timeout,
+    // a paused media transfer may legitimately stall for longer)
     struct timeval to = { .tv_sec = 20, .tv_usec = 0 };
     if (setsockopt(h->fd, SOL_SOCKET, SO_RCVTIMEO, &to, sizeof(struct timeval)))
         PRINT_LOG(E_ERROR, "setsockopt(http, SO_RCVTIMEO): %d\n", errno);
+    if (setsockopt(h->fd, SOL_SOCKET, SO_SNDTIMEO, &to, sizeof(struct timeval)))
+        PRINT_LOG(E_ERROR, "setsockopt(http, SO_SNDTIMEO): %d\n", errno);
 
     // get the first line from the buf
     char buf[1024];
-    int len = readline(h->fd, &buf[0], 1024);
+    int len = httpbuf_readline(&h->rbuf, h->fd, &buf[0], 1024);
     if (len < 1)
     {
         PRINT_LOG(E_DEBUG, "Received bad http request\n");
@@ -457,7 +441,7 @@ int process_upnphttp_http_query(int s, int iface)
 
     // check headers
     int header_no = 0;
-    while (header_no < 20 && (len = readline(h->fd, &buf[0], 1024)) > 0)
+    while (header_no < 20 && (len = httpbuf_readline(&h->rbuf, h->fd, &buf[0], 1024)) > 0)
     {
         int i = 0;
         int l = len;
@@ -557,7 +541,7 @@ int process_upnphttp_http_query(int s, int iface)
         {
             memmove(h->path, h->path + 11, strlen(h->path) - 10);
             send_resp_dlnafile(h);
-            h = NULL;           // thread handles deallocation
+            h = NULL;           // send_resp_dlnafile always deallocates h
         }
         else if (strncmp(h->path, "/icons/", 7) == 0)
         {
@@ -585,7 +569,39 @@ int process_upnphttp_http_query(int s, int iface)
 
 close:
     delete_upnphttp_struct(h);
-    return 1;
+}
+
+struct connection
+{
+    int fd;
+    char iface_ip[INET_ADDRSTRLEN];
+};
+
+static void *http_connection_thread(void *param)
+{
+    struct connection *c = (struct connection *)param;
+
+    process_upnphttp_http_query(c->fd, c->iface_ip);
+    free(c);
+
+    // the only place a connection thread gives its slot back
+    decrement_thread_count();
+    return NULL;
+}
+
+int start_http_connection(int s, const char *iface_ip)
+{
+    struct connection *c = safe_malloc(sizeof(struct connection));
+
+    c->fd = s;
+    strxcpy(c->iface_ip, iface_ip, sizeof(c->iface_ip));
+
+    if (create_thread(http_connection_thread, c) != 0)
+    {
+        free(c);
+        return -1;
+    }
+    return 0;
 }
 
 /* Respond with response code and response message */
@@ -706,9 +722,10 @@ static char *get_srt_path(const char *file_path)
     return NULL;
 }
 
-static void *serve_file(void *param)
+/* Answers a /MediaItems request in the calling (connection) thread, with a
+ * transfer slot already acquired; releases the slot and deallocates h. */
+static void serve_file(struct upnphttp *h)
 {
-    struct upnphttp *h = (struct upnphttp *)param;
     int sendfh = -1;
 
     // Path already unescaped in parser (process_upnphttp_http_query); no second unescape here.
@@ -813,14 +830,12 @@ static void *serve_file(void *param)
         {
             PRINT_LOG(E_DEBUG, "Specified range was invalid!\n");
             send_http_response(h, HTTP_BAD_REQUEST_400);
-            close(sendfh);
             goto error;
         }
         if (h->req_range_end >= size)
         {
             PRINT_LOG(E_DEBUG, "Specified range was outside file boundaries!\n");
             send_http_response(h, HTTP_INVALID_RANGE_416);
-            close(sendfh);
             goto error;
         }
     }
@@ -857,7 +872,7 @@ static void *serve_file(void *param)
 
                 stream_printf(h->st,
                               "CaptionInfo.sec: http://%s:%d/MediaItems/%s\r\n",
-                              get_interface_ip_str(h->iface), listening_port,
+                              h->iface_ip, listening_port,
                               escaped_rel_path);
 
                 if (escaped_rel_path != srt_file_path)
@@ -895,18 +910,22 @@ static void *serve_file(void *param)
         delete_upnphttp_struct(h);
         h = NULL;
 
+        // a paused client may stall the transfer (DLNA connection stalling):
+        // only a dead peer should end it, not the send timeout
+        struct timeval no_timeout = { .tv_sec = 0, .tv_usec = 0 };
+        if (setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &no_timeout, sizeof(no_timeout)))
+            PRINT_LOG(E_ERROR, "setsockopt(http, SO_SNDTIMEO): %d\n", errno);
+
         // run the file transfer
         send_file(fd, sendfh, start, end);
         fclose(fh);
     }
 
 error:
-    decrement_thread_count();
+    release_transfer_slot();
     delete_upnphttp_struct(h);
     if (sendfh > -1)
         close(sendfh);
-
-    return NULL;
 }
 
 static void send_resp_dlnafile(struct upnphttp *h)
@@ -920,10 +939,13 @@ static void send_resp_dlnafile(struct upnphttp *h)
         return;
     }
 
-    // if thread fails, issue error and perform cleanup
-    if (create_thread(serve_file, h) != 0)
+    // too many transfers running: issue error and perform cleanup
+    if (acquire_transfer_slot() != 0)
     {
         send_http_response(h, HTTP_INTERNAL_ERROR_500);
         delete_upnphttp_struct(h);
+        return;
     }
+
+    serve_file(h);
 }

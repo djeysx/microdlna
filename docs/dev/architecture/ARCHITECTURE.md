@@ -8,7 +8,7 @@
 
 ## 1. Vue d’ensemble
 
-MicroDLNA est un serveur **DLNA/UPnP-AV** monolithique en C (C11), compilé en un unique binaire **microdlnad**. Le modèle d’exécution est **une boucle événementielle** (select) dans le processus principal pour SSDP et acceptation HTTP, avec **threads POSIX** pour traiter les requêtes HTTP (et en particulier le transfert de fichiers).
+MicroDLNA est un serveur **DLNA/UPnP-AV** monolithique en C (C11), compilé en un unique binaire **microdlnad**. Le modèle d’exécution est **une boucle événementielle** (select) dans le processus principal pour SSDP, acceptation HTTP et événements GENA, avec **un thread POSIX par connexion HTTP** qui lit, traite et répond à la requête (Browse, descriptions, abonnements, transfert de fichiers). La boucle principale n’attend jamais un client.
 
 ---
 
@@ -17,7 +17,8 @@ MicroDLNA est un serveur **DLNA/UPnP-AV** monolithique en C (C11), compilé en u
 - **Stateless** : aucune base de données ; le contenu est dérivé du système de fichiers à chaque requête.
 - **Faible dépendance** : uniquement la libc, pthreads et les APIs socket/POSIX (pas de libxml, etc.).
 - **Single process** : un processus, plusieurs threads pour les connexions HTTP simultanées.
-- **Boucle select** : le thread principal gère SSDP, socket d’écoute HTTP, et descripteurs des abonnés GENA.
+- **Boucle select** : le thread principal gère SSDP, socket d’écoute HTTP, et descripteurs des abonnés GENA ; il ne lit ni n’écrit jamais sur une connexion HTTP.
+- **Faible empreinte** : piles de threads de 256 Kio, une seule arène malloc (glibc), un seul parcours de répertoire à la fois.
 
 ---
 
@@ -38,12 +39,13 @@ microdlna/
 │   └── utils.c/h      # inet_ntoa_ts, url_escape, sanitise_path, safe_* 
 │
 ├── HTTP et UPnP
-│   ├── upnphttp.c/h   # Parsing HTTP, routage des URLs, réponses, threads
+│   ├── upnphttp.c/h   # Thread par connexion, parsing HTTP, routage des URLs, réponses
+│   ├── httpbuf.c/h    # Lecture bufferisée de la requête (lignes d’en-tête, corps)
 │   ├── upnpdescgen.c/h# Génération XML (rootDesc, ContentDir, ConnectionMgr, etc.)
 │   ├── upnpsoap.c/h   # Actions SOAP : Browse, Get*Capabilities, GetProtocolInfo
 │   ├── upnpevents.c/h # GENA : SUBSCRIBE/UNSUBSCRIBE, file descriptors, timeouts
 │   ├── microdlnapath.h# Constantes des chemins HTTP (ROOTDESC_PATH, etc.)
-│   └── xmlregex.c/h   # Utilitaires regex/XML pour parsing SOAP
+│   └── xmlregex.c/h   # Extraction nom/valeur du corps SOAP (via httpbuf)
 │
 ├── Contenu et médias
 │   ├── mediadir.c/h   # chdir_to_media_dir, realpath(media_dir)
@@ -54,7 +56,7 @@ microdlna/
 │
 ├── Entrées/sorties et concurrence
 │   ├── stream.c/h     # Stream wrapper autour d’un fd (buffer, printf, chunk)
-│   ├── threads.c/h    # create_thread, max_connections, pthread detach
+│   ├── threads.c/h    # create_thread (plafond connexions), slots de transfert, pthread detach
 │   └── log.c/h        # Niveaux de log, sortie fichier/console
 │
 ├── Tests unitaires
@@ -93,36 +95,40 @@ microdlna/
 ┌─────────────────────────────────────────────────────────────────┐
 │  Boucle while (!quitting)                                        │
 ├─────────────────────────────────────────────────────────────────┤
-│  1. Calcul du prochain timeout (prochain NOTIFY SSDP).            │
+│  1. Calcul du prochain timeout (NOTIFY SSDP, 2e salve à +200 ms). │
 │  2. FD_ZERO(readset/writeset).                                   │
 │  3. Ajout à readset : sssdp, shttpl.                             │
 │  4. upnpevents_selectfds(&readset, &writeset, &max_fd).           │
 │  5. select(max_fd+1, readset, writeset, NULL, timeout).         │
 │  6. upnpevents_processfds(); upnpevents_removed_timedout_subs(); │
 │  7. Si sssdp actif → process_ssdp_request(sssdp).                │
-│  8. Si shttpl actif → accept() → process_upnphttp_http_query().  │
+│  8. Si shttpl actif → accept() → start_http_connection().        │
 └─────────────────────────────────────────────────────────────────┘
 ```
 
-- Les **NOTIFY SSDP** sont envoyés lorsque le temps écoulé depuis le dernier envoi dépasse `notify_interval`.
-- Chaque **connexion HTTP acceptée** est traitée dans **process_upnphttp_http_query** (dans le thread principal jusqu’à la fin du parsing) ; pour les requêtes de **fichier** (`/MediaItems/...`), un **thread dédié** est créé (`serve_file`) et la boucle principale reprend tout de suite.
+- Les **NOTIFY SSDP** sont envoyés lorsque le temps écoulé depuis le dernier envoi dépasse `notify_interval`. La salve est répétée 200 ms plus tard (UDP non fiable) au tour de boucle suivant, sans `sleep` : la boucle continue d’accepter des connexions entre-temps.
+- Chaque **connexion HTTP acceptée** est confiée à **start_http_connection(fd, iface_ip)**, qui crée un thread détaché. L’IP de l’interface est copiée par le thread principal au moment de l’`accept()` : les threads ne lisent jamais la table des interfaces, réécrite sur SIGHUP.
+- Le signal pipe sert aussi à **réveiller la boucle** quand un thread ajoute un abonnement GENA (`upnpevents_set_wakeup`), pour que l’événement initial parte immédiatement.
 
 ### 4.3 Traitement d’une requête HTTP (`upnphttp.c`)
 
-1. **init_upnphttp_struct** : allocation `struct upnphttp`, `sdopen(s)` pour un `stream` sur le socket.
-2. **Lecture** de la première ligne (méthode + chemin), vérification HTTP/1.1.
+Tout ce qui suit s’exécute dans le thread de la connexion (`http_connection_thread` → `process_upnphttp_http_query`).
+
+1. **init_upnphttp_struct** : allocation `struct upnphttp`, `sdopen(s)` pour un `stream` sur le socket, délais `SO_RCVTIMEO` et `SO_SNDTIMEO` de 20 s.
+2. **Lecture** de la première ligne (méthode + chemin) via `httpbuf_readline` (lecture par blocs de 2 Kio ; les octets du corps déjà reçus restent dans `h->rbuf` pour le parseur SOAP), vérification HTTP/1.1.
 3. **Parsing des en-têtes** : Content-Length, SOAPAction, Callback, SID, NT, Timeout, Range, etc.
 4. **Routage par path** :
    - `GET /rootDesc.xml` → `gen_root_desc(st)`.
    - `GET /ContentDir.xml` → `send_content_directory(st)`.
    - `GET /ConnectionMgr.xml` → `send_connection_manager(st)`.
    - `GET /X_MS_MediaReceiverRegistrar.xml` → `send_x_ms_media_receiver_registrar(st)`.
-   - `GET /MediaItems/...` → **send_resp_dlnafile** : création d’un thread `serve_file(h)` qui fera `send_file()` et fermera la structure.
+   - `GET /MediaItems/...` → **send_resp_dlnafile** : prise d’un slot de transfert (`acquire_transfer_slot`, 500 si `max_connections` transferts sont en cours), puis appel direct de `serve_file(h)`, qui fait `send_file()`, rend le slot et libère la structure.
    - `GET /icons/...` → **send_resp_icon** (données en mémoire).
    - `POST /ctl/ContentDir` (ou autre control URL) → lecture du body SOAP, dispatch par `req_soap_action` (Browse, GetSearchCapabilities, etc.).
    - SUBSCRIBE / UNSUBSCRIBE → `process_http_subscribe_upnphttp` / `process_http_un_subscribe_upnphttp` (délégué à `upnpevents`).
-5. Pour les réponses **synchrones** (descriptions, SOAP, icônes), envoi des en-têtes et du corps puis **delete_upnphttp_struct** dans le même thread.
-6. Pour le **streaming de fichier**, le thread principal retourne après avoir créé le thread ; le thread **serve_file** lit les éventuels en-têtes restants, ouvre le fichier, envoie les en-têtes HTTP + DLNA puis **send_file(fd, sendfh, start, end)** et nettoie.
+5. Pour les réponses de contrôle (descriptions, SOAP, icônes, abonnements), envoi des en-têtes et du corps puis **delete_upnphttp_struct**.
+6. Pour le **streaming de fichier**, **serve_file** ouvre le fichier, envoie les en-têtes HTTP + DLNA, lève `SO_SNDTIMEO` (une pause DLNA peut bloquer l’envoi longtemps) puis **send_file(fd, sendfh, start, end)** et nettoie.
+7. Le thread rend son slot de connexion (`decrement_thread_count`) en sortant ; c’est le seul endroit où il le fait.
 
 ---
 
@@ -141,8 +147,8 @@ microdlna/
 
 ### 5.3 SOAP et répertoire (`upnpsoap.c`, `dirlist.c`, `mediadir.c`)
 
-- **Browse** : extraction des paramètres SOAP (ObjectID, BrowseFlag, Filter, StartingIndex, RequestedCount). ObjectID = chemin relatif sous `media_dir`. Appel à **get_directory_listing(h, &file_count)** qui fait `chdir_to_media_dir()`, `opendir(rel_dir)`, `readdir` + filtrage (fichiers cachés ignorés, MIME inconnu ignoré), tri par type puis nom, pagination. Construction de la réponse DIDL-Lite (containers + items avec res, protocolInfo, size, etc.).
-- **mediadir** : `chdir_to_media_dir()` résout une fois `media_dir` en `realpath` et fait `chdir(media_dir)`.
+- **Browse** : extraction des paramètres SOAP (ObjectID, BrowseFlag, Filter, StartingIndex, RequestedCount). ObjectID = chemin relatif sous `media_dir`. Appel à **get_directory_listing(h, &file_count)** qui fait `chdir_to_media_dir()`, `opendir(rel_dir)`, `readdir` + filtrage (fichiers cachés ignorés, MIME inconnu ignoré), tri par type puis nom, pagination. Le parcours et le tri sont sérialisés par `listing_lock` (pic mémoire d’un seul listing complet, pas de concurrence d’accès disque) ; le verrou n’est jamais tenu pendant l’écriture de la réponse. Construction de la réponse DIDL-Lite (containers + items avec res, protocolInfo, size, etc.).
+- **mediadir** : `chdir_to_media_dir()` résout une fois `media_dir` en `realpath` (sous mutex) et fait `chdir(media_dir)`. Tous les threads changent vers le même chemin absolu, ce qui est sans effet de bord.
 
 ### 5.4 Génération des descriptions (`upnpdescgen.c`)
 
@@ -155,11 +161,14 @@ microdlna/
 
 ### 5.6 Événements GENA (`upnpevents.c`)
 
-- Abonnés stockés avec callback, SID, timeout. Le thread principal inclut leurs fd dans **select** via `upnpevents_selectfds` et traite les écritures/expirations dans `upnpevents_processfds` et `upnpevents_removed_timedout_subs`. Pas de thread dédié aux événements : tout est piloté par la boucle select.
+- Abonnés stockés avec callback, SID, timeout. Le thread principal inclut leurs fd dans **select** via `upnpevents_selectfds` et traite les écritures/expirations dans `upnpevents_processfds` et `upnpevents_removed_timedout_subs`. Pas de thread dédié aux événements : l’envoi est piloté par la boucle select.
+- SUBSCRIBE/UNSUBSCRIBE arrivent dans les threads de connexion : `subscriberlist` et `notifylist` sont protégées par `events_lock`, jamais tenu pendant une écriture vers un client HTTP. Après un ajout, le thread réveille la boucle principale.
 
 ### 5.7 Threads (`threads.c`)
 
-- **create_thread(start_routine, arg)** : si `active_threads >= max_connections`, retourne -1 ; sinon `pthread_create` avec attribut DETACHED et incrément du compteur. **decrement_thread_count** appelé à la fin de `serve_file` (et équivalents si d’autres traitements en thread existent).
+- **create_thread(start_routine, arg)** : si `active_threads >= max_connections + CONTROL_RESERVE` (4), retourne -1 (la connexion est fermée) ; sinon `pthread_create` avec attribut DETACHED, pile de 256 Kio, et incrément du compteur. **decrement_thread_count** est appelé en fin de thread de connexion.
+- **acquire_transfer_slot / release_transfer_slot** : plafond séparé de `max_connections` transferts simultanés, pour que la navigation reste possible quand ce plafond est atteint.
+- **init_threads** fixe aussi `M_ARENA_MAX` à 1 (glibc) : sans cela, chaque thread obtient sa propre arène malloc et la mémoire d’un gros listing libérée dans un thread reste souvent résidente.
 
 ---
 
@@ -197,12 +206,15 @@ Il n’y a **pas de modèle persistant** : pas de base SQLite ni de cache en mé
                     │  │    event fds)                   │  │
                     │  │  - SSDP recv / NOTIFY          │  │
                     │  │  - accept() HTTP                │  │
-                    │  │  - dispatch requête (ou thread) │  │
+                    │  │  - start_http_connection()      │  │
                     │  └────────────────────────────────┘  │
                     │  ┌────────────────────────────────┐  │
                     │  │  Threads workers (détachés)      │  │
-                    │  │  - serve_file() par connexion   │  │
-                    │  │  - max_connections              │  │
+                    │  │  - un par connexion HTTP        │  │
+                    │  │  - parse, Browse, XML, GENA,    │  │
+                    │  │    serve_file()                 │  │
+                    │  │  - max_connections transferts   │  │
+                    │  │    + 4 de réserve               │  │
                     │  └────────────────────────────────┘  │
                     └──────────────────────────────────────┘
                       │                    │
@@ -218,7 +230,7 @@ Il n’y a **pas de modèle persistant** : pas de base SQLite ni de cache en mé
 
 ## 9. Évolutions et contraintes d’évolution
 
-- **Scalabilité** : limitée par le nombre de threads (`max_connections`) et par l’absence de cache (chaque Browse refait un `opendir`/`readdir`).
+- **Scalabilité** : limitée par le nombre de threads (`max_connections` + 4) et par l’absence de cache (chaque Browse refait un `opendir`/`readdir`, un seul à la fois).
 - **Sécurité** : renforcement possible (HTTPS, contrôle d’accès par client) nécessiterait des couches supplémentaires (proxy, ou intégration TLS).
 - **Fonctionnalités** : ajout de recherche ou de tri impliquerait un index ou un cache (en contradiction avec le choix « stateless » actuel).
 

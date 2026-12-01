@@ -28,6 +28,7 @@
  */
 
 #include <dirent.h>
+#include <pthread.h>
 #include <limits.h>
 #include <stdlib.h>
 #include <unistd.h>
@@ -42,6 +43,12 @@
 #include "utils.h"
 #include "mime.h"
 #include "mediadir.h"
+
+/* Only one directory is scanned and sorted at a time: the memory peak of
+ * concurrent Browse requests stays that of a single full listing, and two
+ * scans don't fight over the head of a hard disk or an SD card. Never held
+ * while writing to the client. */
+static pthread_mutex_t listing_lock = PTHREAD_MUTEX_INITIALIZER;
 
 static int content_entry_compare(const void *aa, const void *bb)
 {
@@ -76,8 +83,11 @@ content_entry **get_directory_listing(struct upnphttp *h, unsigned int *file_cou
     const char *rel_dir = h->remote_dirpath[0] == '\0' ? "." : h->remote_dirpath;
     DIR *dir;
 
+    pthread_mutex_lock(&listing_lock);
+
     if (chdir_to_media_dir() != 0 || !(dir = opendir(rel_dir)))
     {
+        pthread_mutex_unlock(&listing_lock);
         PRINT_LOG(E_INFO, "Browsing ContentDirectory failed: %s/%s\n", media_dir,
                   h->remote_dirpath);
         send_http_response(h, HTTP_SERVICE_UNAVAILABLE_503);
@@ -147,6 +157,7 @@ content_entry **get_directory_listing(struct upnphttp *h, unsigned int *file_cou
 
     if (*file_count == 0)
     {
+        pthread_mutex_unlock(&listing_lock);
         safe_realloc((void **)&entries, sizeof(content_entry *));
         h->requested_count = 0;
         return entries;
@@ -155,6 +166,8 @@ content_entry **get_directory_listing(struct upnphttp *h, unsigned int *file_cou
     safe_realloc((void **)&entries, *file_count * sizeof(content_entry *));
 
     qsort(entries, *file_count, sizeof(content_entry *), content_entry_compare);
+
+    pthread_mutex_unlock(&listing_lock);
 
     if (h->starting_index >= *file_count)
     {

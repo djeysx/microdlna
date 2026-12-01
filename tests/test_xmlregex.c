@@ -179,3 +179,24 @@ TEST(namespaced_element_name_is_not_recognised)
 
     ASSERT_NULL(h.remote_dirpath);
 }
+
+TEST(body_bytes_already_buffered_with_the_headers_are_parsed_first)
+{
+    /* the header reader may have pulled the start of the body into h.rbuf:
+     * it must be consumed before reading the socket again */
+    const char *buffered = "<ObjectID>a/b</Obj";
+    const char *rest = "ectID><RequestedCount>7</RequestedCount>";
+
+    struct upnphttp h;
+    memset(&h, 0, sizeof(h));
+    h.fd = fd_from_bytes(rest, strlen(rest));
+    h.data_len = (int)(strlen(buffered) + strlen(rest));
+    memcpy(h.rbuf.data, buffered, strlen(buffered));
+    h.rbuf.len = (int)strlen(buffered);
+
+    process_post_content(&h);
+
+    ASSERT_STR_EQ(h.remote_dirpath, "a/b");
+    ASSERT_INT_EQ(h.requested_count, 7);
+    free(h.remote_dirpath);
+}

@@ -1,5 +1,7 @@
-/* Tests for threads.c: the max_connections cap enforced by create_thread()
- * and the slot released by decrement_thread_count(). threads.o is excluded
+/* Tests for threads.c: the connection cap enforced by create_thread()
+ * (max_connections + CONTROL_RESERVE), the transfer cap (max_connections)
+ * and the slots given back by decrement_thread_count() and
+ * release_transfer_slot(). threads.o is excluded
  * from this binary's link. Worker threads block on a semaphore so the
  * number of live threads is known exactly, independent of scheduling. */
 
@@ -49,46 +51,88 @@ static void wait_for_thread_count(int expected)
     }
 }
 
-TEST(create_thread_refuses_past_max_connections_then_recovers)
+static void start_threads(int n)
+{
+    for (int i = 0; i < n; i++)
+        ASSERT_INT_EQ(create_thread(worker, NULL), 0);
+    for (int i = 0; i < n; i++)
+        sem_wait(&started);
+}
+
+static void stop_threads(int n)
+{
+    for (int i = 0; i < n; i++)
+        sem_post(&release);
+    wait_for_thread_count(0);
+}
+
+TEST(create_thread_refuses_past_the_connection_cap_then_recovers)
 {
     setup(2);
+    int cap = 2 + CONTROL_RESERVE;
 
-    ASSERT_INT_EQ(create_thread(worker, NULL), 0);
-    ASSERT_INT_EQ(create_thread(worker, NULL), 0);
-    sem_wait(&started);
-    sem_wait(&started);
-
+    start_threads(cap);
     ASSERT_INT_EQ(create_thread(worker, NULL), -1);
-    ASSERT_INT_EQ(active_threads, 2);
+    ASSERT_INT_EQ(active_threads, cap);
 
     /* let one worker finish: its slot must become available again */
     sem_post(&release);
-    wait_for_thread_count(1);
-    ASSERT_INT_EQ(active_threads, 1);
+    wait_for_thread_count(cap - 1);
+    ASSERT_INT_EQ(active_threads, cap - 1);
 
-    ASSERT_INT_EQ(create_thread(worker, NULL), 0);
-    sem_wait(&started);
+    start_threads(1);
     ASSERT_INT_EQ(create_thread(worker, NULL), -1);
 
-    sem_post(&release);
-    sem_post(&release);
-    wait_for_thread_count(0);
+    stop_threads(cap);
     ASSERT_INT_EQ(active_threads, 0);
 
     max_connections = 10;
 }
 
-TEST(max_connections_of_one_allows_exactly_one_thread)
+TEST(max_connections_of_one_still_leaves_the_control_reserve)
 {
     setup(1);
 
-    ASSERT_INT_EQ(create_thread(worker, NULL), 0);
-    sem_wait(&started);
+    start_threads(1 + CONTROL_RESERVE);
     ASSERT_INT_EQ(create_thread(worker, NULL), -1);
 
-    sem_post(&release);
-    wait_for_thread_count(0);
+    stop_threads(1 + CONTROL_RESERVE);
     ASSERT_INT_EQ(active_threads, 0);
+
+    max_connections = 10;
+}
+
+TEST(transfer_slots_are_capped_at_max_connections_then_recover)
+{
+    setup(2);
+
+    ASSERT_INT_EQ(acquire_transfer_slot(), 0);
+    ASSERT_INT_EQ(acquire_transfer_slot(), 0);
+    ASSERT_INT_EQ(acquire_transfer_slot(), -1);
+    ASSERT_INT_EQ(active_transfers, 2);
+
+    release_transfer_slot();
+    ASSERT_INT_EQ(acquire_transfer_slot(), 0);
+    ASSERT_INT_EQ(acquire_transfer_slot(), -1);
+
+    release_transfer_slot();
+    release_transfer_slot();
+    ASSERT_INT_EQ(active_transfers, 0);
+
+    max_connections = 10;
+}
+
+TEST(busy_transfer_slots_do_not_block_connection_threads)
+{
+    setup(1);
+
+    ASSERT_INT_EQ(acquire_transfer_slot(), 0);
+    start_threads(1);
+    ASSERT_INT_EQ(create_thread(worker, NULL), 0);   /* browsing still possible */
+    sem_wait(&started);
+
+    stop_threads(2);
+    release_transfer_slot();
 
     max_connections = 10;
 }

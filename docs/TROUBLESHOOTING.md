@@ -81,4 +81,6 @@ There is no format conversion: check that your player supports the format. Try t
 same file in VLC to tell a player limitation from a server problem.
 
 If several players are streaming at once and the log shows
-`Exceeded max connections`, raise `max_connections`.
+`Exceeded max connections`, raise `max_connections`. If it shows
+`Too many HTTP connections`, more than `max_connections` + 4 clients were
+connected at the same moment; this is not expected from normal players.

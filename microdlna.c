@@ -262,7 +262,7 @@ static void help(const char *arg0)
     printf("    -i, --network-interface <comma-separated list>\n");
     printf("        Interfaces to listen on, default: all\n");
     printf("    -c, --max-connections <n>\n");
-    printf("        Maximal number of concurrent connections, now: %d\n",
+    printf("        Maximal number of concurrent file transfers, now: %d\n",
            max_connections);
 
     printf("UPnP settings:\n");
@@ -641,13 +641,18 @@ int main(int argc, char *const *argv)
 
     struct timeval timeout, timeofday, lastnotifytime = { 0, 0 };
     lastnotifytime.tv_sec = time(NULL) + notify_interval;
+    int repeat_notify = 0;      /* second ssdp:alive burst still to send */
+
+    /* connection threads wake the loop when they add a GENA subscription */
+    upnpevents_set_wakeup(wake_main_loop);
 
     /* main loop */
     while (!quitting)
     {
         /* Check if we need to send SSDP NOTIFY messages and do it if
          * needed */
-        if (gettimeofday(&timeofday, 0) < 0)
+        int have_time = gettimeofday(&timeofday, 0) == 0;
+        if (!have_time)
         {
             PRINT_LOG(E_ERROR, "gettimeofday(): %d\n", errno);
             timeout.tv_sec = notify_interval;
@@ -657,7 +662,8 @@ int main(int argc, char *const *argv)
         else if (timeofday.tv_sec >= (lastnotifytime.tv_sec + notify_interval))
         {
             PRINT_LOG(E_DEBUG, "Sending SSDP notifies\n");
-            send_all_ssdp_notifies();
+            send_all_ssdp_notifies_once();
+            repeat_notify = 1;
             memcpy(&lastnotifytime, &timeofday, sizeof(struct timeval));
             timeout.tv_sec = notify_interval;
             timeout.tv_usec = 0;
@@ -672,6 +678,24 @@ int main(int argc, char *const *argv)
             }
             else
                 timeout.tv_usec = lastnotifytime.tv_usec - timeofday.tv_usec;
+        }
+
+        /* UDP is lossy: repeat the burst 200 ms later, without sleeping
+         * (the loop must keep accepting connections meanwhile) */
+        if (repeat_notify && have_time)
+        {
+            struct timeval elapsed;
+            timersub(&timeofday, &lastnotifytime, &elapsed);
+            if (elapsed.tv_sec != 0 || elapsed.tv_usec >= 200000)
+            {
+                send_all_ssdp_notifies_once();
+                repeat_notify = 0;
+            }
+            else if (timeout.tv_sec > 0 || timeout.tv_usec > 200000 - elapsed.tv_usec)
+            {
+                timeout.tv_sec = 0;
+                timeout.tv_usec = 200000 - elapsed.tv_usec;
+            }
         }
 
         /* select open sockets (SSDP, HTTP listen, and all HTTP soap sockets) */
@@ -764,10 +788,14 @@ int main(int argc, char *const *argv)
             if (setsockopt(shttp, IPPROTO_TCP, TCP_NODELAY, &one, sizeof(one)) < 0)
                 PRINT_LOG(E_ERROR, "setsockopt(http, TCP_NODELAY): %d\n", errno);
 
-            // process a http connection
-            if (!process_upnphttp_http_query(shttp, iface))
+            // read, process and answer the request in a thread of its own:
+            // the main loop never waits on a client
+            char iface_ip[INET_ADDRSTRLEN];
+            strxcpy(iface_ip, get_interface_ip_str(iface), sizeof(iface_ip));
+            if (start_http_connection(shttp, iface_ip) != 0)
             {
-                PRINT_LOG(E_ERROR, "process_upnphttp_http_query() failed\n");
+                PRINT_LOG(E_ERROR, "Too many HTTP connections, closing %s:%d\n",
+                          inet_ntoa_ts(clientname.sin_addr), ntohs(clientname.sin_port));
                 close(shttp);
             }
         }
@@ -788,8 +816,13 @@ shutdown:
         close(sssdp);
     if (shttpl >= 0)
         close(shttpl);
-    close(signal_pipe[0]);
-    close(signal_pipe[1]);
+    /* a connection thread still running may write a wake-up byte */
+    upnpevents_set_wakeup(NULL);
+    if (busy_threads == 0)
+    {
+        close(signal_pipe[0]);
+        close(signal_pipe[1]);
+    }
 
     if (pidfilename && unlink(pidfilename) < 0)
         PRINT_LOG(E_ERROR, "Failed to remove pidfile %s: %d\n", pidfilename, errno);

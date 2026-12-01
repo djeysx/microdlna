@@ -53,6 +53,7 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <netinet/in.h>
+#include <pthread.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -124,6 +125,20 @@ static struct subscriber *subscriberlist = NULL;
 
 /* notify list */
 static struct upnp_event_notify *notifylist = NULL;
+
+/* Both lists are shared between the main loop (select, sending events,
+ * expiring subscriptions) and the connection threads (SUBSCRIBE and
+ * UNSUBSCRIBE). Never held while writing to an HTTP client. */
+static pthread_mutex_t events_lock = PTHREAD_MUTEX_INITIALIZER;
+
+/* Wakes the main loop so that it selects on a newly created notify socket
+ * at once instead of on its next timeout. */
+static void (*wakeup_main_loop)(void) = NULL;
+
+void upnpevents_set_wakeup(void (*fn)(void))
+{
+    wakeup_main_loop = fn;
+}
 
 /* creates a new subscriber and adds it to the subscriber list
  * also initiate 1st notify */
@@ -214,6 +229,8 @@ static int remove_upnpevent_subscriber(const char *sid)
 
 void clear_upnpevent_subscribers(void)
 {
+    pthread_mutex_lock(&events_lock);
+
     struct subscriber *sub = subscriberlist;
     struct subscriber *next;
 
@@ -224,6 +241,8 @@ void clear_upnpevent_subscribers(void)
         sub = next;
     }
     subscriberlist = NULL;
+
+    pthread_mutex_unlock(&events_lock);
 }
 
 /* create and add the notify object to the list */
@@ -431,6 +450,8 @@ void upnpevents_selectfds(fd_set *readset, fd_set *writeset, int *max_fd)
 {
     struct upnp_event_notify *obj;
 
+    pthread_mutex_lock(&events_lock);
+
     for (obj = notifylist; obj != NULL; obj = obj->next)
     {
         PRINT_LOG(E_DEBUG, "upnpevents_selectfds: %p %d %d\n", obj, obj->state, obj->s);
@@ -461,11 +482,15 @@ void upnpevents_selectfds(fd_set *readset, fd_set *writeset, int *max_fd)
             }
         }
     }
+
+    pthread_mutex_unlock(&events_lock);
 }
 
 void upnpevents_processfds(fd_set *readset, fd_set *writeset)
 {
     struct upnp_event_notify *obj;
+
+    pthread_mutex_lock(&events_lock);
 
     for (obj = notifylist; obj != NULL; obj = obj->next)
     {
@@ -501,10 +526,14 @@ void upnpevents_processfds(fd_set *readset, fd_set *writeset)
             cur = &(obj->next);
         }
     }
+
+    pthread_mutex_unlock(&events_lock);
 }
 
 void upnpevents_removed_timedout_subs(void)
 {
+    pthread_mutex_lock(&events_lock);
+
     /* remove timeouted subscribers */
     time_t curtime = time(NULL);
     struct subscriber *sub;
@@ -524,10 +553,14 @@ void upnpevents_removed_timedout_subs(void)
             cur = &(sub->next);
         }
     }
+
+    pthread_mutex_unlock(&events_lock);
 }
 
 void upnpevents_clear_notify_list(void)
 {
+    pthread_mutex_lock(&events_lock);
+
     struct upnp_event_notify *obj = notifylist;
 
     while (obj != NULL)
@@ -542,6 +575,8 @@ void upnpevents_clear_notify_list(void)
     }
 
     notifylist = NULL;
+
+    pthread_mutex_unlock(&events_lock);
 }
 
 static int check_event(struct upnphttp *h)
@@ -590,6 +625,7 @@ static int check_event(struct upnphttp *h)
 void process_http_subscribe_upnphttp(struct upnphttp *h)
 {
     char *sid;
+    int r;
 
     PRINT_LOG(E_DEBUG, "ProcessHTTPSubscribe %s\n", h->path);
     PRINT_LOG(E_DEBUG, "Callback '%s' Timeout=%d\n", h->req_callback, h->req_timeout);
@@ -602,22 +638,35 @@ void process_http_subscribe_upnphttp(struct upnphttp *h)
          * - respond HTTP/x.x 200 OK
          * - Send the initial event message */
         /* Server:, SID:; Timeout: Second-(xx|infinite) */
+        pthread_mutex_lock(&events_lock);
         sid = add_upnpevent_subscriber(h->path, h->req_callback, h->req_timeout);
+        if (sid)
+            sid = safe_strdup(sid);     /* the list entry is only safe under the lock */
+        pthread_mutex_unlock(&events_lock);
+
         if (!sid)
         {
             send_http_response(h, HTTP_PRECONDITION_FAILED_412);
             break;
         }
+        /* the initial event goes out from the main loop */
+        if (wakeup_main_loop)
+            wakeup_main_loop();
+
         PRINT_LOG(E_DEBUG, "generated sid=%s\n", sid);
         h->respflags = FLAG_TIMEOUT | FLAG_SID;
         free(h->req_sid);
-        h->req_sid = safe_strdup(sid);
+        h->req_sid = sid;
         send_http_response(h, HTTP_OK_200);
         break;
 
     case E_RENEW:
         /* subscription renew */
-        if (renew_upnpevent_subscriber(h->req_sid, h->req_timeout) < 0)
+        pthread_mutex_lock(&events_lock);
+        r = renew_upnpevent_subscriber(h->req_sid, h->req_timeout);
+        pthread_mutex_unlock(&events_lock);
+
+        if (r < 0)
         {
             /* Invalid SID
                412 Precondition Failed. If a SID does not correspond to a known,
@@ -648,7 +697,11 @@ void process_http_un_subscribe_upnphttp(struct upnphttp *h)
     /* Remove from the list */
     if (check_event(h) != E_INVALID)
     {
-        if (remove_upnpevent_subscriber(h->req_sid) < 0)
+        pthread_mutex_lock(&events_lock);
+        int r = remove_upnpevent_subscriber(h->req_sid);
+        pthread_mutex_unlock(&events_lock);
+
+        if (r < 0)
             send_http_response(h, HTTP_PRECONDITION_FAILED_412);
         else
             send_http_response(h, HTTP_OK_200);

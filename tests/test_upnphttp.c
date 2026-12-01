@@ -1,8 +1,9 @@
 /* Tests for upnphttp.c's request parsing: the Host header check (anti DNS
- * rebinding), other parse_http_header() cases, get_srt_path(), and
- * readline(). upnphttp.o is excluded from this binary's link.
+ * rebinding), other parse_http_header() cases and get_srt_path().
+ * upnphttp.o is excluded from this binary's link (line reading is tested in
+ * test_httpbuf.c).
  *
- * parse_http_header()/readline() are internal (static) helpers, reached
+ * parse_http_header()/get_srt_path() are internal (static) helpers, reached
  * only via "#include ../upnphttp.c".
  */
 
@@ -15,7 +16,7 @@ static struct upnphttp new_h(void)
 {
     struct upnphttp h;
     memset(&h, 0, sizeof(h));
-    h.iface = -1;    /* get_interface_ip_str(-1) == "127.0.0.1" */
+    strcpy(h.iface_ip, "127.0.0.1");
     return h;
 }
 
@@ -297,59 +298,4 @@ TEST(get_srt_path_slash_before_dot_returns_null)
 TEST(get_srt_path_extension_longer_than_window_returns_null)
 {
     ASSERT_NULL(get_srt_path("movie.toolongext"));
-}
-
-/* ---- readline ------------------------------------------------------------
- * Pins the current contract (no distinction between "clean EOF" and other
- * failures): the upcoming keep-alive refactor is expected to change this. */
-
-TEST(readline_reads_up_to_crlf)
-{
-    char out[16];
-    int fd = fd_from_bytes("abc\r\nrest", 9);
-
-    int len = readline(fd, out, sizeof(out));
-
-    ASSERT_INT_EQ(len, 3);
-    ASSERT_STR_EQ(out, "abc");
-}
-
-TEST(readline_cr_without_lf_is_an_error)
-{
-    char out[16];
-    int fd = fd_from_bytes("abc\rX", 5);
-
-    int len = readline(fd, out, sizeof(out));
-
-    ASSERT_INT_EQ(len, -1);
-}
-
-TEST(readline_eof_before_crlf_is_an_error)
-{
-    char out[16];
-    int fd = fd_from_bytes("abc", 3);
-
-    int len = readline(fd, out, sizeof(out));
-
-    ASSERT_INT_EQ(len, -1);
-}
-
-TEST(readline_limit_reached_is_an_error)
-{
-    char out[16];
-    int fd = fd_from_bytes("abcdef\r\n", 8);
-
-    int len = readline(fd, out, 3);
-
-    ASSERT_INT_EQ(len, -1);
-}
-
-TEST(readline_empty_line_is_zero)
-{
-    char out[16];
-    int fd = fd_from_bytes("\r\n", 2);
-
-    int len = readline(fd, out, sizeof(out));
-
-    ASSERT_INT_EQ(len, 0);
 }

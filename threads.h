@@ -30,7 +30,20 @@
 
 void decrement_thread_count(void);
 
+/* Threads allowed beyond max_connections, for requests other than media
+ * transfers (browsing, descriptions, subscriptions). */
+#define CONTROL_RESERVE 4
+
+/* Starts a detached thread, unless max_connections + CONTROL_RESERVE are
+ * already running: returns 0, or -1 if refused/failed. The thread must call
+ * decrement_thread_count() when it ends. */
 int create_thread(void *(*start_routine)(void *), void *arg);
+
+/* Media transfers are capped at max_connections: returns 0 if a slot was
+ * taken (give it back with release_transfer_slot()), -1 if all are busy. */
+int acquire_transfer_slot(void);
+
+void release_transfer_slot(void);
 
 void init_threads(void);
 
