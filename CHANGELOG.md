@@ -7,6 +7,11 @@ Changes made in this fork of
 
 ### Added
 
+- `max_connections_per_ip` (`--max-connections-per-ip`, default 8): limit of
+  simultaneous file transfers for one client address, so that a single client
+  cannot take every transfer slot.
+- `transfer_timeout` (`--transfer-timeout`, default 0 = none): closes a file
+  transfer that makes no progress for that many seconds.
 - Device icon chosen at build time (`make ICON=<name>`), with `gen_icon.sh` to
   import your own image, see [Icons](docs/Icons.md).
 - Unit tests, functional tests, a ThreadSanitizer variant and a CI workflow.
@@ -14,6 +19,25 @@ Changes made in this fork of
 
 ### Changed
 
+- `max_connections` now defaults to 16 instead of 10.
+- `--user`: when started as root, the primary group and the supplementary
+  groups of the target user replace those of root (until now only the user ID
+  changed). A uid without a passwd entry gets gid = uid and no other group.
+- The log file is created with mode 0640 instead of 0666.
+- A `SUBSCRIBE` whose `Callback` does not point to the address the request comes
+  from is refused with `412`. A client whose source address differs from its
+  callback address (Docker with NAT, VPN, several addresses) can no longer
+  subscribe; usual control points subscribe with their own address.
+- A subscription lasts 300 seconds unless the client asks for 1 to 1800
+  seconds; "infinite" or a longer duration gives 300. At most 32 subscribers
+  are kept.
+- Subscription identifiers are random (version 4 UUIDs) instead of the server's
+  UUID with a predictable suffix.
+- Hidden files and folders (names starting with `.` or `$`) are no longer
+  served nor browsable by their path, not only left out of listings.
+- A request must arrive in full within 20 seconds, and has at most 20 header
+  lines and 2048 bytes of body (also when chunked); a header with a lone line
+  feed or another control character is refused with `400`.
 - The `configure.sh` step is gone: run `make` directly.
 - Build output goes to `build/`.
 - The sample configuration puts the PID file in `/tmp`.
@@ -37,6 +61,15 @@ Changes made in this fork of
 
 ### Fixed
 
+- `SUBSCRIBE` made the server connect to the host of the `Callback` header,
+  including `0.0.0.0` (the machine itself) for a name or an unusual notation
+  such as hexadecimal, and a newline in the callback path was copied into the
+  `NOTIFY` request.
+- Connections sending a request very slowly (or a body made of endless chunks)
+  could keep every connection thread busy.
+- A Browse body repeating `ObjectID` leaked memory.
+- Out-of-bounds read on a request line shorter than 9 bytes.
+- A reply to `M-SEARCH` longer than its buffer could send stack bytes.
 - Icons were sent with their last byte missing.
 - Event subscriptions (GENA) were unusable: the response to `SUBSCRIBE` lacked the
   `SID` and `Timeout` headers, so a client could not renew or unsubscribe.

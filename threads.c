@@ -22,6 +22,7 @@
 #include <errno.h>
 #include <malloc.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <pthread.h>
 #include <time.h>
@@ -29,14 +30,27 @@
 #include "threads.h"
 #include "globalvars.h"
 #include "log.h"
+#include "utils.h"
 
 /* Connection threads: one per accepted HTTP connection, capped at
  * max_connections + CONTROL_RESERVE so that browsing and descriptions keep
  * working while max_connections media transfers are running. */
 static int active_threads = 0;
 
-/* Media transfers (serve_file), capped at max_connections. */
+/* Media transfers (serve_file), capped at max_connections, and at
+ * max_connections_per_ip for any one client. */
 static int active_transfers = 0;
+
+/* Transfers in progress per client address. Never more than max_connections
+ * clients at once, hence a table of max_connections entries (allocated by
+ * init_threads()); an entry is free when its count is 0. */
+struct ip_transfers
+{
+    struct in_addr addr;
+    int count;
+};
+static struct ip_transfers *ip_table = NULL;
+static int ip_table_size = 0;
 
 static pthread_mutex_t lock;
 static pthread_cond_t no_active_threads = PTHREAD_COND_INITIALIZER;
@@ -82,28 +96,65 @@ int create_thread(void *(*start_routine)(void *), void *arg)
     return r;
 }
 
-int acquire_transfer_slot(void)
+int acquire_transfer_slot(struct in_addr client)
 {
-    int r = 0;
+    int r = -1;
 
     pthread_mutex_lock(&lock);
     if (active_transfers >= max_connections)
     {
         PRINT_LOG(E_ERROR, "Exceeded max connections [%d], refusing transfer\n",
                   max_connections);
-        r = -1;
     }
     else
-        active_transfers++;
+    {
+        struct ip_transfers *mine = NULL;
+        struct ip_transfers *unused = NULL;
+
+        for (int i = 0; i < ip_table_size; i++)
+        {
+            if (ip_table[i].count > 0 && ip_table[i].addr.s_addr == client.s_addr)
+                mine = &ip_table[i];
+            else if (ip_table[i].count == 0 && !unused)
+                unused = &ip_table[i];
+        }
+        if (!mine)
+            mine = unused;
+
+        if (!mine)
+        {
+            PRINT_LOG(E_ERROR, "No free transfer entry, refusing transfer\n");
+        }
+        else if (mine->count >= max_connections_per_ip)
+        {
+            PRINT_LOG(E_ERROR, "Exceeded per-IP limit [%d] for %s, refusing transfer\n",
+                      max_connections_per_ip, inet_ntoa_ts(client));
+        }
+        else
+        {
+            mine->addr = client;
+            mine->count++;
+            active_transfers++;
+            r = 0;
+        }
+    }
     pthread_mutex_unlock(&lock);
 
     return r;
 }
 
-void release_transfer_slot(void)
+void release_transfer_slot(struct in_addr client)
 {
     pthread_mutex_lock(&lock);
     active_transfers--;
+    for (int i = 0; i < ip_table_size; i++)
+    {
+        if (ip_table[i].count > 0 && ip_table[i].addr.s_addr == client.s_addr)
+        {
+            ip_table[i].count--;
+            break;
+        }
+    }
     pthread_mutex_unlock(&lock);
 }
 
@@ -124,6 +175,11 @@ void init_threads(void)
      * of the single-threaded design. */
     mallopt(M_ARENA_MAX, 1);
 #endif
+
+    ip_table_size = max_connections;
+    ip_table = calloc((size_t)ip_table_size, sizeof(*ip_table));
+    if (!ip_table)
+        EXIT_ERROR("init_threads: allocation failed\n");
 
     pthread_mutex_init(&lock, NULL);
     pthread_attr_init(&thread_attrs);

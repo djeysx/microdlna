@@ -121,3 +121,21 @@ TEST(sigterm_during_a_stalled_transfer_still_exits_in_time)
     ASSERT_TRUE(mdlna_stop(&proc));
     close(fd);
 }
+
+TEST(starting_with_the_current_uid_as_a_non_root_user_still_works)
+{
+    /* initgroups()/setgid() need root: they are skipped otherwise, and
+     * setuid() to one's own uid keeps working as before */
+    if (geteuid() == 0)
+        return;
+
+    char uid[16];
+    snprintf(uid, sizeof(uid), "%u", (unsigned)getuid());
+    const char *args[] = { "-u", uid, NULL };
+
+    int port = ftest_alloc_port();
+    struct mdlna_proc proc;
+    mdlna_start(&proc, ftest_mkdir(), port, args);
+    ASSERT_INT_EQ(get_status(port, "/rootDesc.xml"), 200);
+    ASSERT_TRUE(mdlna_stop(&proc));
+}

@@ -299,3 +299,149 @@ TEST(get_srt_path_extension_longer_than_window_returns_null)
 {
     ASSERT_NULL(get_srt_path("movie.toolongext"));
 }
+
+/* ---- whole requests: process_upnphttp_http_query() over a socketpair ----
+ * The request is written (and the write side shut down) before the call, so
+ * the function runs in this thread and closes its end; the answer is read
+ * from the other end until EOF. */
+
+#include <arpa/inet.h>
+#include <sys/socket.h>
+
+static char reply[4096];
+
+static const char *run_request(const char *request, size_t len)
+{
+    int sv[2];
+    ASSERT_INT_EQ(socketpair(AF_UNIX, SOCK_STREAM, 0, sv), 0);
+    ASSERT_INT_EQ((int)write(sv[0], request, len), (int)len);
+    shutdown(sv[0], SHUT_WR);
+
+    struct in_addr client;
+    inet_pton(AF_INET, "127.0.0.1", &client);
+    process_upnphttp_http_query(sv[1], "127.0.0.1", client);
+
+    size_t got = 0;
+    ssize_t n;
+    while (got < sizeof(reply) - 1 && (n = read(sv[0], reply + got, sizeof(reply) - 1 - got)) > 0)
+        got += (size_t)n;
+    reply[got] = '\0';
+    close(sv[0]);
+    return reply;
+}
+
+static void init_threads_once(void)
+{
+    static int done = 0;
+    if (!done)
+    {
+        init_threads();
+        done = 1;
+    }
+}
+
+TEST(request_line_shorter_than_the_protocol_suffix_is_refused_cleanly)
+{
+    /* used to read buf[len - 9] before the start of the buffer */
+    const char req[] = "GET /\r\n\r\n";
+    ASSERT_STR_CONTAINS(run_request(req, sizeof(req) - 1), "HTTP/1.1 501");
+
+    const char req2[] = "GET \r\n\r\n";
+    ASSERT_STR_CONTAINS(run_request(req2, sizeof(req2) - 1), "HTTP/1.1 501");
+}
+
+/* a request for an unknown path, with n extra header lines (Host included) */
+static const char *request_with_headers(int total_headers, const char *line, int end)
+{
+    static char req[4096];
+    int n = snprintf(req, sizeof(req), "GET /nothing HTTP/1.1\r\nHost: 127.0.0.1:2800\r\n");
+    for (int i = 1; i < total_headers; i++)
+        n += snprintf(req + n, sizeof(req) - n, "%s", line);
+    if (end)
+        n += snprintf(req + n, sizeof(req) - n, "\r\n");
+    return run_request(req, (size_t)n);
+}
+
+TEST(twenty_header_lines_are_accepted)
+{
+    ASSERT_STR_CONTAINS(request_with_headers(20, "X-A: 1\r\n", 1), "HTTP/1.1 404");
+}
+
+TEST(twenty_one_header_lines_are_refused)
+{
+    ASSERT_STR_CONTAINS(request_with_headers(21, "X-A: 1\r\n", 1), "HTTP/1.1 400");
+}
+
+TEST(lines_that_are_not_headers_count_too)
+{
+    /* no colon, or leading space: they used to be skipped without limit */
+    ASSERT_STR_CONTAINS(request_with_headers(30, "nocolon\r\n", 1), "HTTP/1.1 400");
+    ASSERT_STR_CONTAINS(request_with_headers(30, " leading\r\n", 1), "HTTP/1.1 400");
+    ASSERT_STR_CONTAINS(request_with_headers(30, ":x\r\n", 1), "HTTP/1.1 400");
+}
+
+TEST(header_with_a_lone_newline_is_refused)
+{
+    const char req[] = "SUBSCRIBE /evt/ContentDir HTTP/1.1\r\nHost: 127.0.0.1:2800\r\n"
+                       "Callback: <http://127.0.0.1/x HTTP/1.0\nX-Inject: 1>\r\n\r\n";
+    ASSERT_STR_CONTAINS(run_request(req, sizeof(req) - 1), "HTTP/1.1 400");
+}
+
+static void ensure_media_dir(void)
+{
+    static int done = 0;
+    if (!done)
+    {
+        media_dir = safe_strdup(test_media_root());
+        done = 1;
+    }
+}
+
+static const char *get_media_item(const char *path)
+{
+    char req[512];
+    int n = snprintf(req, sizeof(req),
+                     "GET /MediaItems/%s HTTP/1.1\r\nHost: 127.0.0.1:2800\r\n\r\n", path);
+    return run_request(req, (size_t)n);
+}
+
+TEST(hidden_files_and_folders_are_not_served)
+{
+    ensure_media_dir();
+    init_threads_once();
+    test_mkpath("pub");
+    test_mkpath(".cache");
+    test_mkpath("$x");
+    test_mkfile("pub/a.mkv", 10);
+    test_mkfile("pub/.b.mkv", 10);
+    test_mkfile(".cache/a.mkv", 10);
+    test_mkfile("$x/a.mkv", 10);
+
+    ASSERT_STR_CONTAINS(get_media_item("pub/a.mkv"), "HTTP/1.1 200");
+    ASSERT_STR_CONTAINS(get_media_item(".cache/a.mkv"), "HTTP/1.1 404");
+    ASSERT_STR_CONTAINS(get_media_item("$x/a.mkv"), "HTTP/1.1 404");
+    ASSERT_STR_CONTAINS(get_media_item("pub/.b.mkv"), "HTTP/1.1 404");
+    /* ... also once the path is cleaned up */
+    ASSERT_STR_CONTAINS(get_media_item("pub/../.cache/a.mkv"), "HTTP/1.1 404");
+    ASSERT_STR_CONTAINS(get_media_item("%2Ecache/a.mkv"), "HTTP/1.1 404");
+}
+
+TEST(per_ip_transfer_limit_refuses_with_500_and_recovers)
+{
+    ensure_media_dir();
+    init_threads_once();
+    test_mkpath("pub");
+    test_mkfile("pub/a.mkv", 10);
+
+    struct in_addr me;
+    inet_pton(AF_INET, "127.0.0.1", &me);
+    int saved = max_connections_per_ip;
+    max_connections_per_ip = 1;
+
+    ASSERT_INT_EQ(acquire_transfer_slot(me), 0);        /* one transfer running */
+    ASSERT_STR_CONTAINS(get_media_item("pub/a.mkv"), "HTTP/1.1 500");
+    release_transfer_slot(me);
+    ASSERT_STR_CONTAINS(get_media_item("pub/a.mkv"), "HTTP/1.1 200");
+
+    max_connections_per_ip = saved;
+}

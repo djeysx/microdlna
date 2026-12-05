@@ -35,6 +35,16 @@ void url_unescape(char *input);
 
 int sanitise_path(char *path);
 
+/* 1 for a name that starts with '.' or '$' */
+int is_hidden_name(const char *name);
+
+/* 1 if a component of path (relative, already cleaned by sanitise_path)
+ * is hidden */
+int path_has_hidden_component(const char *path);
+
+/* Fills buf with n bytes from the system's random source; 0, or -1 on failure */
+int random_bytes(void *buf, size_t n);
+
 /* safe memory functions */
 void *safe_malloc(size_t size);
 

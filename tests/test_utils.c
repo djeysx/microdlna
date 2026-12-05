@@ -36,3 +36,34 @@ TEST(sanitise_path_rejects_escape_above_root)
     int ok = sanitise_path(path);
     ASSERT_TRUE(!ok);
 }
+
+TEST(path_has_hidden_component_detects_dot_and_dollar_names)
+{
+    ASSERT_INT_EQ(path_has_hidden_component("a/b.mkv"), 0);
+    ASSERT_INT_EQ(path_has_hidden_component("a.b/c.mkv"), 0);
+    ASSERT_INT_EQ(path_has_hidden_component(""), 0);
+    ASSERT_INT_EQ(path_has_hidden_component(".a/b.mkv"), 1);
+    ASSERT_INT_EQ(path_has_hidden_component("a/.b.mkv"), 1);
+    ASSERT_INT_EQ(path_has_hidden_component("a/$b/c.mkv"), 1);
+    ASSERT_INT_EQ(path_has_hidden_component("a/b/.c"), 1);
+}
+
+TEST(is_hidden_name_follows_the_listing_rule)
+{
+    ASSERT_INT_EQ(is_hidden_name(".git"), 1);
+    ASSERT_INT_EQ(is_hidden_name("$RECYCLE.BIN"), 1);
+    ASSERT_INT_EQ(is_hidden_name("movie.mkv"), 0);
+    ASSERT_INT_EQ(is_hidden_name(""), 0);
+}
+
+TEST(random_bytes_fills_the_buffer_and_differs_between_calls)
+{
+    unsigned char a[32] = { 0 }, b[32] = { 0 };
+
+    ASSERT_INT_EQ(random_bytes(a, sizeof(a)), 0);
+    ASSERT_INT_EQ(random_bytes(b, sizeof(b)), 0);
+
+    ASSERT_TRUE(memcmp(a, b, sizeof(a)) != 0);
+    unsigned char zero[32] = { 0 };
+    ASSERT_TRUE(memcmp(a, zero, sizeof(a)) != 0);
+}

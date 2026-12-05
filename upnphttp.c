@@ -93,7 +93,8 @@
 static void send_resp_icon(struct upnphttp *);
 static void send_resp_dlnafile(struct upnphttp *);
 
-static struct upnphttp *init_upnphttp_struct(int s, const char *iface_ip)
+static struct upnphttp *init_upnphttp_struct(int s, const char *iface_ip,
+                                             struct in_addr client_addr)
 {
     if (s < 0)
         return NULL;
@@ -104,6 +105,7 @@ static struct upnphttp *init_upnphttp_struct(int s, const char *iface_ip)
 
     ret->fd = s;
     strxcpy(ret->iface_ip, iface_ip, sizeof(ret->iface_ip));
+    ret->client_addr = client_addr;
     ret->requested_count = -1;
     ret->st = sdopen(s);
     if (!ret->st)
@@ -356,10 +358,11 @@ static void send_xml_desc(struct upnphttp *h, void(func) (struct stream *))
 
 /* Reads, parses and answers one HTTP request, then closes the connection.
  * Runs in the connection's own thread (see start_http_connection). */
-static void process_upnphttp_http_query(int s, const char *iface_ip)
+static void process_upnphttp_http_query(int s, const char *iface_ip,
+                                        struct in_addr client_addr)
 {
     // allocate a struct
-    struct upnphttp *h = init_upnphttp_struct(s, iface_ip);
+    struct upnphttp *h = init_upnphttp_struct(s, iface_ip, client_addr);
 
     if (!h)
     {
@@ -376,6 +379,12 @@ static void process_upnphttp_http_query(int s, const char *iface_ip)
         PRINT_LOG(E_ERROR, "setsockopt(http, SO_RCVTIMEO): %d\n", errno);
     if (setsockopt(h->fd, SOL_SOCKET, SO_SNDTIMEO, &to, sizeof(struct timeval)))
         PRINT_LOG(E_ERROR, "setsockopt(http, SO_SNDTIMEO): %d\n", errno);
+
+    // the whole request (line, headers and body) must arrive within 20 seconds:
+    // SO_RCVTIMEO only bounds each read(), a client sending a byte every 15
+    // seconds would keep this thread for ever
+    if (clock_gettime(CLOCK_MONOTONIC, &h->rbuf.deadline) == 0)
+        h->rbuf.deadline.tv_sec += 20;
 
     // get the first line from the buf
     char buf[1024];
@@ -415,7 +424,7 @@ static void process_upnphttp_http_query(int s, const char *iface_ip)
     }
 
     // check protocol
-    if (strcmp(&buf[len - 9], " HTTP/1.1") != 0)
+    if (len < 9 || strcmp(&buf[len - 9], " HTTP/1.1") != 0)
     {
         send_http_response(h, HTTP_NOT_IMPLEMENTED_501);
         goto close;
@@ -439,9 +448,10 @@ static void process_upnphttp_http_query(int s, const char *iface_ip)
 
     h->path = safe_strdup(path_tmp);
 
-    // check headers
+    // check headers: every line counts, whether or not it is a valid header
     int header_no = 0;
-    while (header_no < 20 && (len = httpbuf_readline(&h->rbuf, h->fd, &buf[0], 1024)) > 0)
+    while ((len = httpbuf_readline(&h->rbuf, h->fd, &buf[0], 1024)) > 0
+           && ++header_no <= 20)
     {
         int i = 0;
         int l = len;
@@ -474,9 +484,9 @@ static void process_upnphttp_http_query(int s, const char *iface_ip)
         l -= i;
 
         parse_http_header(h, &buf[0], &buf[i], l);
-        header_no++;
     }
-    if (len < 0)
+    // len < 0: read error; len > 0: more than 20 header lines
+    if (len != 0)
     {
         send_http_response(h, HTTP_BAD_REQUEST_400);
         goto close;
@@ -575,13 +585,14 @@ struct connection
 {
     int fd;
     char iface_ip[INET_ADDRSTRLEN];
+    struct in_addr client_addr;
 };
 
 static void *http_connection_thread(void *param)
 {
     struct connection *c = (struct connection *)param;
 
-    process_upnphttp_http_query(c->fd, c->iface_ip);
+    process_upnphttp_http_query(c->fd, c->iface_ip, c->client_addr);
     free(c);
 
     // the only place a connection thread gives its slot back
@@ -589,12 +600,13 @@ static void *http_connection_thread(void *param)
     return NULL;
 }
 
-int start_http_connection(int s, const char *iface_ip)
+int start_http_connection(int s, const char *iface_ip, struct in_addr client_addr)
 {
     struct connection *c = safe_malloc(sizeof(struct connection));
 
     c->fd = s;
     strxcpy(c->iface_ip, iface_ip, sizeof(c->iface_ip));
+    c->client_addr = client_addr;
 
     if (create_thread(http_connection_thread, c) != 0)
     {
@@ -728,6 +740,9 @@ static void serve_file(struct upnphttp *h)
 {
     int sendfh = -1;
 
+    // h is freed before the transfer, the slot is given back after it
+    const struct in_addr client = h->client_addr;
+
     // Path already unescaped in parser (process_upnphttp_http_query); no second unescape here.
     if (!sanitise_path(h->path))
     {
@@ -735,6 +750,15 @@ static void serve_file(struct upnphttp *h)
                   "Browsing ContentDirectory failed: addressing out of media_dir\n"
                   "\tObject='%s'\n", h->path);
         send_http_response(h, HTTP_NOT_ACCEPTABLE_406);
+        goto error;
+    }
+
+    // hidden files and folders are not listed, so they are not served either
+    // (same answer as a missing file)
+    if (path_has_hidden_component(h->path))
+    {
+        PRINT_LOG(E_DEBUG, "Refusing hidden path: %s\n", h->path);
+        send_http_response(h, HTTP_PAGE_NOT_FOUND_404);
         goto error;
     }
 
@@ -911,8 +935,9 @@ static void serve_file(struct upnphttp *h)
         h = NULL;
 
         // a paused client may stall the transfer (DLNA connection stalling):
-        // only a dead peer should end it, not the send timeout
-        struct timeval no_timeout = { .tv_sec = 0, .tv_usec = 0 };
+        // by default only a dead peer ends it, not the send timeout
+        // (transfer_timeout, 0 = none, bounds the time without progress)
+        struct timeval no_timeout = { .tv_sec = transfer_timeout, .tv_usec = 0 };
         if (setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &no_timeout, sizeof(no_timeout)))
             PRINT_LOG(E_ERROR, "setsockopt(http, SO_SNDTIMEO): %d\n", errno);
 
@@ -922,7 +947,7 @@ static void serve_file(struct upnphttp *h)
     }
 
 error:
-    release_transfer_slot();
+    release_transfer_slot(client);
     delete_upnphttp_struct(h);
     if (sendfh > -1)
         close(sendfh);
@@ -940,7 +965,7 @@ static void send_resp_dlnafile(struct upnphttp *h)
     }
 
     // too many transfers running: issue error and perform cleanup
-    if (acquire_transfer_slot() != 0)
+    if (acquire_transfer_slot(h->client_addr) != 0)
     {
         send_http_response(h, HTTP_INTERNAL_ERROR_500);
         delete_upnphttp_struct(h);

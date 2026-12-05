@@ -244,3 +244,30 @@ TEST(nonexistent_directory_returns_503)
     free(h.remote_dirpath);
     capture_close(c);
 }
+
+TEST(hidden_folder_cannot_be_browsed_by_name)
+{
+    ensure_media_dir();
+    test_mkpath(".prive");
+    test_mkfile(".prive/film.mkv", 10);
+    test_mkpath("pub/$RECYCLE.BIN");
+
+    const char *refused[] = { ".prive", "pub/$RECYCLE.BIN", "./.prive/" };
+    for (size_t i = 0; i < sizeof(refused) / sizeof(*refused); i++)
+    {
+        struct capture *c = capture_open();
+        struct upnphttp h;
+        memset(&h, 0, sizeof(h));
+        h.remote_dirpath = safe_strdup(refused[i]);
+        h.st = &c->st;
+
+        unsigned int total;
+        content_entry **entries = get_directory_listing(&h, &total);
+
+        ASSERT_NULL(entries);
+        ASSERT_STR_CONTAINS(capture_text(c), "503");
+
+        free(h.remote_dirpath);
+        capture_close(c);
+    }
+}

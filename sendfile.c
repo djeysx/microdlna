@@ -109,6 +109,14 @@ void send_file(int socketfd, int sendfd, off_t offset, off_t end_offset)
             if (errno == EPIPE || errno == ECONNRESET)
                 return;
 
+            /* send timeout (transfer_timeout) expired: the client reads
+             * nothing, give up instead of retrying for ever */
+            if (errno == EAGAIN || errno == EWOULDBLOCK)
+            {
+                PRINT_LOG(E_DEBUG, "transfer stalled, closing\n");
+                return;
+            }
+
             PRINT_LOG(E_DEBUG, "sendfile error :: error no. %d\n", errno);
             /* Fall back to read/write on any other sendfile error. */
             goto fallback;
@@ -153,10 +161,7 @@ fallback:
         if (ret == -1)
         {
             PRINT_LOG(E_DEBUG, "write error :: error no. %d\n", errno);
-            if (errno == EAGAIN)
-                continue;
-            else
-                break;
+            break;                  /* includes EAGAIN: send timeout expired */
         }
         offset += ret;
     }

@@ -51,7 +51,9 @@ friendly_name=Living room
 |---|---|---|---|
 | `-p`, `--port <n>` | `port` | `2800` | HTTP port, 1 to 65535. |
 | `-i`, `--network-interface <list>` | `network_interface` | all but loopback | Comma-separated interface names, 4 at most. IPv4 only. |
-| `-c`, `--max-connections <n>` | `max_connections` | `10` | Maximum number of simultaneous file transfers, at least 1. |
+| `-c`, `--max-connections <n>` | `max_connections` | `16` | Maximum number of simultaneous file transfers, at least 1. |
+| `--max-connections-per-ip <n>` | `max_connections_per_ip` | `8` | Maximum number of simultaneous file transfers for one client address, at least 1. A value above `max_connections` means no per-client limit. Image galleries open several downloads at once: do not set it too low. |
+| `--transfer-timeout <seconds>` | `transfer_timeout` | `0` | Seconds a file transfer may make no progress at all before the connection is closed, `0` for no limit. A player that is paused stops reading, so a short value cuts paused playback: most players reconnect with a `Range` request, some older TVs show an error. |
 
 ### UPnP
 
@@ -65,7 +67,7 @@ friendly_name=Living room
 
 | Command line | Config file | Default | Description |
 |---|---|---|---|
-| `-u`, `--user <name or uid>` | `user` | current user | User to switch to after startup. Only the user ID changes, not the group. |
+| `-u`, `--user <name or uid>` | `user` | current user | User to switch to after startup. When the server is started as root, the primary group and the supplementary groups of that user replace those of root as well. |
 | `-P`, `--pid-file <path>` | `pid_file` | none | PID file. Ignored in the foreground. |
 | `-L`, `--log-file <path>` | `log_file` | none | Log file. Ignored in the foreground. |
 | `-l`, `--log-level <level>` | `log_level` | `info` | See [Log levels](#log-levels). |

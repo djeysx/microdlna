@@ -70,6 +70,7 @@
 #include <time.h>
 #include <unistd.h>
 #include <fcntl.h>
+#include <grp.h>
 
 #include "globalvars.h"
 #include "getifaddr.h"
@@ -85,7 +86,9 @@
 // global vars
 int listening_port = 2800;      /* HTTP Port */
 int notify_interval = 895;      /* seconds between SSDP announces */
-int max_connections = 10;       /* max number of simultaneous conenctions */
+int max_connections = 16;       /* max number of simultaneous conenctions */
+int max_connections_per_ip = 8; /* max simultaneous transfers for one client */
+int transfer_timeout = 0;       /* seconds a transfer may stall, 0 = no limit */
 int mode_systemd = 0;           /* systemd-compatible mode or not */
 
 char *media_dir = NULL;
@@ -107,6 +110,13 @@ static int shttpl = -1;
 static int sssdp = -1;
 static int log_fd = -1;
 static char *pidfilename = NULL;
+
+/* options without a short form */
+enum
+{
+    OPT_MAX_CONNECTIONS_PER_IP = 256,
+    OPT_TRANSFER_TIMEOUT
+};
 
 static struct option long_options[] = {
     // general options
@@ -131,6 +141,8 @@ static struct option long_options[] = {
     { "port", required_argument, NULL, 'p' },
     { "network-interface", required_argument, NULL, 'i' },
     { "max-connections", required_argument, NULL, 'c' },
+    { "max-connections-per-ip", required_argument, NULL, OPT_MAX_CONNECTIONS_PER_IP },
+    { "transfer-timeout", required_argument, NULL, OPT_TRANSFER_TIMEOUT },
 
     // UPnP settings
     { "notify-interval", required_argument, NULL, 't' },
@@ -264,6 +276,12 @@ static void help(const char *arg0)
     printf("    -c, --max-connections <n>\n");
     printf("        Maximal number of concurrent file transfers, now: %d\n",
            max_connections);
+    printf("    --max-connections-per-ip <n>\n");
+    printf("        Maximal number of concurrent file transfers for one client, now: %d\n",
+           max_connections_per_ip);
+    printf("    --transfer-timeout <n>\n");
+    printf("        Seconds a stalled file transfer is kept, 0 = no limit, now: %d\n",
+           transfer_timeout);
 
     printf("UPnP settings:\n");
     printf("    -t, --notify-interval <n>\n");
@@ -317,7 +335,7 @@ static void process_option(int c, const char *arg_value, const char *arg_name,
         break;
 
     case 'L':                  // --log_file
-        log_fd = open(arg_value, O_WRONLY | O_APPEND | O_CREAT, 0666);
+        log_fd = open(arg_value, O_WRONLY | O_APPEND | O_CREAT, 0640);
         if (log_fd < 0)
             EXIT_ERROR("Failed to open logfile '%s': %d\n", arg_value, errno);
         break;
@@ -345,6 +363,18 @@ static void process_option(int c, const char *arg_value, const char *arg_name,
         max_connections = atoi(arg_value);
         if (max_connections < 1)
             EXIT_ERROR("Invalid max connections '%s'.\n", arg_value);
+        break;
+
+    case OPT_MAX_CONNECTIONS_PER_IP:   // --max_connections_per_ip
+        max_connections_per_ip = atoi(arg_value);
+        if (max_connections_per_ip < 1)
+            EXIT_ERROR("Invalid max connections per ip '%s'.\n", arg_value);
+        break;
+
+    case OPT_TRANSFER_TIMEOUT: // --transfer_timeout
+        transfer_timeout = atoi(arg_value);
+        if (transfer_timeout < 0)
+            EXIT_ERROR("Invalid transfer timeout '%s'.\n", arg_value);
         break;
 
     case 'P':                  // --pid_file
@@ -620,7 +650,24 @@ static void init(int argc, char *const *argv)
     // signals
     set_signal_handlers();
 
-    // lower user permissions
+    // lower user permissions: as root, the groups go first (once the uid is
+    // lowered it is too late), otherwise the process would keep gid 0 and the
+    // supplementary groups of root. Not root: only setuid(), as before.
+    if (uid != -1 && geteuid() == 0)
+    {
+        const struct passwd *pw = getpwuid(uid);
+        if (pw)
+        {
+            if (initgroups(pw->pw_name, pw->pw_gid) != 0 || setgid(pw->pw_gid) != 0)
+                EXIT_ERROR("Failed to switch to the groups of user '%s'. [%d] EXITING.\n",
+                           pw->pw_name, errno);
+        }
+        else    // uid without a passwd entry (container): gid = uid, no other group
+        {
+            if (setgroups(0, NULL) != 0 || setgid((gid_t)uid) != 0)
+                EXIT_ERROR("Failed to switch to gid '%d'. [%d] EXITING.\n", uid, errno);
+        }
+    }
     if (uid != -1 && setuid(uid) == -1)
         EXIT_ERROR("Failed to switch to uid '%d'. [%d] EXITING.\n", uid, errno);
 
@@ -792,7 +839,7 @@ int main(int argc, char *const *argv)
             // the main loop never waits on a client
             char iface_ip[INET_ADDRSTRLEN];
             strxcpy(iface_ip, get_interface_ip_str(iface), sizeof(iface_ip));
-            if (start_http_connection(shttp, iface_ip) != 0)
+            if (start_http_connection(shttp, iface_ip, clientname.sin_addr) != 0)
             {
                 PRINT_LOG(E_ERROR, "Too many HTTP connections, closing %s:%d\n",
                           inet_ntoa_ts(clientname.sin_addr), ntohs(clientname.sin_port));

@@ -264,3 +264,113 @@ TEST(browse_still_answers_while_transfers_are_saturated)
     close(fd_b);
     ASSERT_TRUE(mdlna_stop(&proc));
 }
+
+/* Starts a transfer of big.mp4 that is never read (the server blocks in
+ * sendfile once the socket buffers are full); returns its fd. */
+static int start_pinned_transfer(int port, const char *req)
+{
+    int fd = http_connect(port);
+    if (fd < 0 || write_all(fd, req, strlen(req)) != 0)
+        return -1;
+    return http_read_status_only(fd) == 200 ? fd : -1;
+}
+
+TEST(per_ip_limit_refuses_the_third_transfer_of_one_client)
+{
+    const char *root = ftest_mkdir();
+    ftest_mkfile_pattern(root, "big.mp4", BIG_FILE_SIZE);
+
+    int port = ftest_alloc_port();
+    /* no -c: 16 transfers overall, 2 for one client */
+    const char *extra_args[] = { "--max-connections-per-ip", "2", NULL };
+    struct mdlna_proc proc;
+    mdlna_start(&proc, root, port, extra_args);
+
+    char req[256];
+    snprintf(req, sizeof(req), "GET /MediaItems/big.mp4 HTTP/1.1\r\nHost: 127.0.0.1:%d\r\n\r\n",
+             port);
+
+    int fd_a = start_pinned_transfer(port, req);
+    int fd_b = start_pinned_transfer(port, req);
+    ASSERT_TRUE(fd_a >= 0);
+    ASSERT_TRUE(fd_b >= 0);
+
+    struct timespec settle = { .tv_sec = 0, .tv_nsec = 200 * 1000 * 1000 };
+    nanosleep(&settle, NULL);
+
+    struct http_response resp;
+    ASSERT_INT_EQ(http_do_request(port, req, strlen(req), &resp), 0);
+    ASSERT_INT_EQ(resp.status, 500);
+    http_response_free(&resp);
+
+    /* browsing is not affected */
+    char desc[256];
+    snprintf(desc, sizeof(desc), "GET /rootDesc.xml HTTP/1.1\r\nHost: 127.0.0.1:%d\r\n\r\n",
+             port);
+    ASSERT_INT_EQ(http_do_request(port, desc, strlen(desc), &resp), 0);
+    ASSERT_INT_EQ(resp.status, 200);
+    http_response_free(&resp);
+
+    /* closing one transfer gives its place back */
+    close(fd_a);
+    int recovered = 0;
+    for (int attempt = 0; attempt < 40 && !recovered; attempt++)
+    {
+        if (http_do_request(port, req, strlen(req), &resp) == 0)
+        {
+            if (resp.status == 200)
+                recovered = 1;
+            http_response_free(&resp);
+        }
+        struct timespec nap = { .tv_sec = 0, .tv_nsec = 50 * 1000 * 1000 };
+        nanosleep(&nap, NULL);
+    }
+    ASSERT_TRUE(recovered);
+
+    close(fd_b);
+    ASSERT_TRUE(mdlna_stop(&proc));
+}
+
+#define HUGE_FILE_SIZE (64 * 1024 * 1024)
+
+TEST(stalled_transfer_is_dropped_after_the_transfer_timeout)
+{
+    const char *root = ftest_mkdir();
+    /* well past what the loopback socket buffers can hold */
+    ftest_mkfile_pattern(root, "huge.mp4", HUGE_FILE_SIZE);
+
+    int port = ftest_alloc_port();
+    const char *extra_args[] = { "-c", "1", "--transfer-timeout", "2", NULL };
+    struct mdlna_proc proc;
+    mdlna_start(&proc, root, port, extra_args);
+
+    char req[256];
+    snprintf(req, sizeof(req), "GET /MediaItems/huge.mp4 HTTP/1.1\r\nHost: 127.0.0.1:%d\r\n\r\n",
+             port);
+
+    int stalled = start_pinned_transfer(port, req);
+    ASSERT_TRUE(stalled >= 0);
+
+    struct http_response resp;
+    ASSERT_INT_EQ(http_do_request(port, req, strlen(req), &resp), 0);
+    ASSERT_INT_EQ(resp.status, 500);        /* the only slot is taken */
+    http_response_free(&resp);
+
+    /* the client still holds its connection open and reads nothing: only the
+     * timeout can free the slot */
+    int recovered = 0;
+    for (int attempt = 0; attempt < 60 && !recovered; attempt++)
+    {
+        struct timespec nap = { .tv_sec = 0, .tv_nsec = 250 * 1000 * 1000 };
+        nanosleep(&nap, NULL);
+        int fd = http_connect(port);
+        if (fd >= 0 && write_all(fd, req, strlen(req)) == 0 && http_read_status_only(fd) == 200)
+            recovered = 1;
+        if (fd >= 0)
+            close(fd);
+    }
+    ASSERT_TRUE(recovered);
+
+    close(stalled);
+    ASSERT_TRUE(mdlna_stop(&proc));
+}

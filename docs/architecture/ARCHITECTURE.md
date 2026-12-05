@@ -135,7 +135,7 @@ Tout ce qui suit s’exécute dans le thread de la connexion (`http_connection_t
    - `GET /ContentDir.xml` → `send_content_directory(st)`.
    - `GET /ConnectionMgr.xml` → `send_connection_manager(st)`.
    - `GET /X_MS_MediaReceiverRegistrar.xml` → `send_x_ms_media_receiver_registrar(st)`.
-   - `GET /MediaItems/...` → **send_resp_dlnafile** : `chdir_to_media_dir()` (503 en cas d’échec), prise d’un slot de transfert (`acquire_transfer_slot`, 500 si `max_connections` transferts sont en cours), puis appel direct de `serve_file(h)`, qui fait `send_file()`, rend le slot et libère la structure.
+   - `GET /MediaItems/...` → **send_resp_dlnafile** : `chdir_to_media_dir()` (503 en cas d’échec), prise d’un slot de transfert (`acquire_transfer_slot`, 500 si `max_connections` transferts sont en cours ou si le client en a déjà `max_connections_per_ip`), puis appel direct de `serve_file(h)`, qui fait `send_file()`, rend le slot et libère la structure.
    - `GET /icons/...` → **send_resp_icon** (données en mémoire).
    - `POST /ctl/ContentDir` (ou autre control URL) → lecture du body SOAP, dispatch par `req_soap_action` (Browse, GetSearchCapabilities, etc.).
    - SUBSCRIBE / UNSUBSCRIBE → `process_http_subscribe_upnphttp` / `process_http_un_subscribe_upnphttp` (délégué à `upnpevents`).
@@ -182,7 +182,7 @@ Tout ce qui suit s’exécute dans le thread de la connexion (`http_connection_t
 - **create_thread(start_routine, arg)** : si `active_threads >= max_connections + CONTROL_RESERVE` (4), retourne -1 (la connexion est fermée) ; sinon `pthread_create` avec attribut DETACHED, pile de 256 Kio, et incrément du compteur. **decrement_thread_count** est appelé en fin de thread de connexion.
 - **wait_for_threads(timeout_s)** : à l’arrêt, attend (condition `no_active_threads`) la fin des threads de connexion, au plus `timeout_s` secondes ; retourne le nombre de threads encore actifs.
 - Taille de pile : 256 Kio (la consommation réelle est d’environ 10 Kio) ; 2 Mio sous AddressSanitizer/ThreadSanitizer, dont les frames sont bien plus grosses.
-- **acquire_transfer_slot / release_transfer_slot** : plafond séparé de `max_connections` transferts simultanés, pour que la navigation reste possible quand ce plafond est atteint.
+- **acquire_transfer_slot / release_transfer_slot** : plafond séparé de `max_connections` transferts simultanés, pour que la navigation reste possible quand ce plafond est atteint. Un second plafond, `max_connections_per_ip`, s'applique à chaque adresse client (table de `max_connections` entrées, sous le même verrou) : un client ne peut pas occuper tous les slots.
 - **init_threads** fixe aussi `M_ARENA_MAX` à 1 (glibc) : sans cela, chaque thread obtient sa propre arène malloc et la mémoire d’un gros listing libérée dans un thread reste souvent résidente.
 
 ---

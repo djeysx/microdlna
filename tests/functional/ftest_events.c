@@ -197,6 +197,14 @@ TEST(invalid_subscribe_requests_are_rejected)
         { "/evt/ContentDir", "", 412 },
         /* used to answer 200 without a SID, subscribing nothing */
         { "/evt/Nope", "Callback: <http://127.0.0.1:1/cb>\r\nNT: upnp:event\r\n", 412 },
+        /* the callback must be the client itself (127.0.0.1 here): the server
+         * is not a relay to other hosts or to itself under another name */
+        { "/evt/ContentDir", "Callback: <http://10.255.255.1:80/cb>\r\nNT: upnp:event\r\n", 412 },
+        { "/evt/ContentDir", "Callback: <http://localhost:80/cb>\r\nNT: upnp:event\r\n", 412 },
+        { "/evt/ContentDir", "Callback: <http://0x7f000001:80/cb>\r\nNT: upnp:event\r\n", 412 },
+        { "/evt/ContentDir", "Callback: <http://0177.0.0.1:80/cb>\r\nNT: upnp:event\r\n", 412 },
+        /* a lone '\n' would let the client inject lines into the NOTIFY */
+        { "/evt/ContentDir", "Callback: <http://127.0.0.1:1/x HTTP/1.0\nX-Inject: 1>\r\nNT: upnp:event\r\n", 400 },
     };
 
     for (unsigned i = 0; i < sizeof(cases) / sizeof(cases[0]); i++)
@@ -303,6 +311,64 @@ TEST(callback_closing_without_answer_is_handled)
 
     ASSERT_INT_EQ(get_rootdesc_status(port), 200);
     ASSERT_INT_EQ(sid_request(port, "SUBSCRIBE", sid), 200);
+
+    close(sink);
+    ASSERT_TRUE(mdlna_stop(&proc));
+}
+
+TEST(subscribers_are_capped_at_32)
+{
+    const char *root = ftest_mkdir();
+    int port = ftest_alloc_port();
+
+    int sink_port;
+    int sink = eventsink_open(&sink_port);
+
+    struct mdlna_proc proc;
+    mdlna_start(&proc, root, port, NULL);
+
+    char first_sid[64] = "";
+    for (int i = 0; i < 32; i++)
+    {
+        char sid[64];
+        ASSERT_INT_EQ(subscribe(port, sink_port, 300, sid, sizeof(sid)), 200);
+        if (i == 0)
+            strcpy(first_sid, sid);
+    }
+    ASSERT_INT_EQ(subscribe(port, sink_port, 300, NULL, 0), 412);
+
+    /* freeing a place (UNSUBSCRIBE) lets a new subscriber in */
+    ASSERT_INT_EQ(sid_request(port, "UNSUBSCRIBE", first_sid), 200);
+    ASSERT_INT_EQ(subscribe(port, sink_port, 300, NULL, 0), 200);
+
+    close(sink);
+    ASSERT_TRUE(mdlna_stop(&proc));
+}
+
+TEST(subscription_timeout_is_chosen_by_the_server)
+{
+    const char *root = ftest_mkdir();
+    int port = ftest_alloc_port();
+
+    int sink_port;
+    int sink = eventsink_open(&sink_port);
+
+    struct mdlna_proc proc;
+    mdlna_start(&proc, root, port, NULL);
+
+    char headers[256];
+    snprintf(headers, sizeof(headers),
+             "Callback: <http://127.0.0.1:%d/cb>\r\nNT: upnp:event\r\n"
+             "Timeout: Second-infinite\r\n", sink_port);
+    struct http_response resp;
+    ASSERT_INT_EQ(gena_request(port, "SUBSCRIBE", "/evt/ContentDir", headers, &resp), 0);
+    ASSERT_INT_EQ(resp.status, 200);
+    char timeout[32] = "";
+    ASSERT_INT_EQ(header_value(resp.headers, "Timeout", timeout, sizeof(timeout)), 0);
+    ASSERT_STR_EQ(timeout, "Second-300");
+    http_response_free(&resp);
+
+    ASSERT_INT_EQ(subscribe(port, sink_port, 86400, NULL, 0), 200);
 
     close(sink);
     ASSERT_TRUE(mdlna_stop(&proc));

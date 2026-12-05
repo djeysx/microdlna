@@ -29,6 +29,10 @@ extern int notify_interval;     /* seconds between SSDP announces */
 
 extern int max_connections;     /* max number of simultaneous conenctions */
 
+extern int max_connections_per_ip; /* max simultaneous transfers for one client */
+
+extern int transfer_timeout;    /* seconds a transfer may stall, 0 = no limit */
+
 extern int mode_systemd;        /* systemd-compatible mode or not */
 
 #define FRIENDLYNAME_MAX_LEN 64

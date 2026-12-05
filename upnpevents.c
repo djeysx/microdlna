@@ -117,6 +117,33 @@ struct upnp_event_notify
     char portstr[8];
 };
 
+/* Most subscribers kept at once: each one costs memory and an outgoing
+ * connection for every event. */
+#define MAX_SUBSCRIBERS 32
+
+/* Extracts the host of "http://host[:port][/path]" as an IPv4 address.
+ * Returns 1 on success, 0 if the host is empty, longer than 15 characters or
+ * not an address in dotted-decimal notation (inet_pton, not inet_aton: no
+ * name, hexadecimal, octal or trailing space). The single place that reads
+ * the host, so that the check made when subscribing and the connection made
+ * later cannot see two different addresses. */
+static int callback_host_addr(const char *callback, struct in_addr *out)
+{
+    if (strncmp(callback, "http://", 7) != 0)
+        return 0;
+
+    const char *host = callback + 7;
+    size_t len = strcspn(host, "/:");
+    char buf[INET_ADDRSTRLEN];
+
+    if (len == 0 || len >= sizeof(buf))
+        return 0;
+
+    memcpy(buf, host, len);
+    buf[len] = '\0';
+    return inet_pton(AF_INET, buf, out) == 1;
+}
+
 /* prototype */
 static void upnp_event_create_notify(struct subscriber *sub);
 
@@ -161,6 +188,27 @@ static char *add_upnpevent_subscriber(const char *eventurl, const char *callback
     else
         return NULL;
 
+    int count = 0;
+    for (const struct subscriber * sub = subscriberlist; sub; sub = sub->next)
+        count++;
+    if (count >= MAX_SUBSCRIBERS)
+    {
+        PRINT_LOG(E_ERROR, "Too many subscribers [%d], refusing subscription\n",
+                  MAX_SUBSCRIBERS);
+        return NULL;
+    }
+
+    /* the SID is a random version 4 UUID: it is what protects a subscription
+     * from being renewed or cancelled by someone else */
+    unsigned char r[16];
+    if (random_bytes(r, sizeof(r)) != 0)
+    {
+        PRINT_LOG(E_ERROR, "No random data available for the subscription id\n");
+        return NULL;
+    }
+    r[6] = (r[6] & 0x0f) | 0x40;        /* version 4 */
+    r[8] = (r[8] & 0x3f) | 0x80;        /* RFC 4122 variant */
+
     struct subscriber *ns = safe_malloc(sizeof(struct subscriber) + strlen(callback) + 1);
     memset(ns, 0, sizeof(struct subscriber) + 1);
 
@@ -170,10 +218,11 @@ static char *add_upnpevent_subscriber(const char *eventurl, const char *callback
     if (timeout)
         ns->timeout = time(NULL) + timeout;
 
-    /* make a dummy uuid */
-    strxcpy(ns->uuid, uuidvalue, sizeof(ns->uuid));
-    ns->uuid[sizeof(ns->uuid) - 1] = '\0';
-    snprintf(ns->uuid + 37, 5, "%04lx", random() & 0xffff);
+    snprintf(ns->uuid, sizeof(ns->uuid),
+             "uuid:%02x%02x%02x%02x-%02x%02x-%02x%02x-%02x%02x-"
+             "%02x%02x%02x%02x%02x%02x",
+             r[0], r[1], r[2], r[3], r[4], r[5], r[6], r[7],
+             r[8], r[9], r[10], r[11], r[12], r[13], r[14], r[15]);
 
     ns->next = subscriberlist;
     subscriberlist = ns;
@@ -294,6 +343,16 @@ static void upnp_event_notify_connect(struct upnp_event_notify *obj)
         return;
     }
 
+    struct sockaddr_in addr;
+    memset(&addr, 0, sizeof(addr));
+
+    if (!callback_host_addr(obj->sub->callback, &addr.sin_addr))
+    {
+        PRINT_LOG(E_ERROR, "upnp_event_notify_connect: bad callback host\n");
+        obj->state = EError;
+        return;
+    }
+
     unsigned int i = 0;
     const char *p = obj->sub->callback;
     p += 7;                     /* http:// */
@@ -323,11 +382,7 @@ static void upnp_event_notify_connect(struct upnp_event_notify *obj)
     }
     obj->path = *p ? p : "/";
 
-    struct sockaddr_in addr;
-    memset(&addr, 0, sizeof(addr));
-
     addr.sin_family = AF_INET;
-    inet_aton(obj->addrstr, &addr.sin_addr);
     addr.sin_port = htons(lport);
     PRINT_LOG(E_DEBUG, "%s: '%s' %hu '%s'\n", "upnp_event_notify_connect",
               obj->addrstr, lport, obj->path);
@@ -582,6 +637,7 @@ void upnpevents_clear_notify_list(void)
 static int check_event(struct upnphttp *h)
 {
     enum EventType type;
+    struct in_addr callback_addr;
 
     if (h->req_callback)
     {
@@ -591,11 +647,15 @@ static int check_event(struct upnphttp *h)
             type = E_INVALID;
         }
         else if (strncmp(h->req_callback, "http://", 7) != 0 ||
-                 strcmp(h->req_nt, "upnp:event") != 0)
+                 strcmp(h->req_nt, "upnp:event") != 0 ||
+                 !callback_host_addr(h->req_callback, &callback_addr) ||
+                 callback_addr.s_addr != h->client_addr.s_addr)
         {
             /* Missing or invalid CALLBACK : 412 Precondition Failed.
              * If CALLBACK header is missing or does not contain a valid HTTP URL,
-             * the publisher must respond with HTTP error 412 Precondition Failed*/
+             * the publisher must respond with HTTP error 412 Precondition Failed.
+             * The callback must also point to the client itself: the server
+             * must not be usable to open connections to other hosts. */
             send_http_response(h, HTTP_PRECONDITION_FAILED_412);
             type = E_INVALID;
         }
@@ -638,6 +698,11 @@ void process_http_subscribe_upnphttp(struct upnphttp *h)
          * - respond HTTP/x.x 200 OK
          * - Send the initial event message */
         /* Server:, SID:; Timeout: Second-(xx|infinite) */
+        /* the server picks the duration: 300 s unless a shorter or longer
+         * (up to 30 minutes) one is asked for, never "infinite" */
+        if (h->req_timeout <= 0 || h->req_timeout > 1800)
+            h->req_timeout = 300;
+
         pthread_mutex_lock(&events_lock);
         sid = add_upnpevent_subscriber(h->path, h->req_callback, h->req_timeout);
         if (sid)
@@ -661,7 +726,10 @@ void process_http_subscribe_upnphttp(struct upnphttp *h)
         break;
 
     case E_RENEW:
-        /* subscription renew */
+        /* subscription renew: a DLNA device must enforce a 5 minute timeout,
+         * and the server applies what it announces in the response */
+        h->req_timeout = 300;
+
         pthread_mutex_lock(&events_lock);
         r = renew_upnpevent_subscriber(h->req_sid, h->req_timeout);
         pthread_mutex_unlock(&events_lock);
@@ -676,10 +744,7 @@ void process_http_subscribe_upnphttp(struct upnphttp *h)
         }
         else
         {
-            /* A DLNA device must enforce a 5 minute timeout */
-            h->respflags = FLAG_TIMEOUT;
-            h->req_timeout = 300;
-            h->respflags |= FLAG_SID;
+            h->respflags = FLAG_TIMEOUT | FLAG_SID;
             send_http_response(h, HTTP_OK_200);
         }
         break;

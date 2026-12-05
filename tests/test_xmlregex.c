@@ -200,3 +200,55 @@ TEST(body_bytes_already_buffered_with_the_headers_are_parsed_first)
     ASSERT_INT_EQ(h.requested_count, 7);
     free(h.remote_dirpath);
 }
+
+TEST(repeated_object_id_keeps_only_the_last_one)
+{
+    /* each repetition used to leak the previous copy (LeakSanitizer) */
+    char body[2048] = "";
+    for (int i = 0; i < 50; i++)
+        strcat(body, "<ObjectID>a</ObjectID>");
+    strcat(body, "<ObjectID>last</ObjectID>");
+    struct upnphttp h = new_request(body);
+
+    process_post_content(&h);
+
+    ASSERT_STR_EQ(h.remote_dirpath, "last");
+    free(h.remote_dirpath);
+}
+
+TEST(chunked_body_is_capped_to_2048_bytes_in_total)
+{
+    /* many small chunks of an endless element: reading stops at 2048 bytes
+     * instead of following the client for ever */
+    char wire[8192];
+    int n = 0;
+    n += snprintf(wire + n, sizeof(wire) - n, "d\r\n<ObjectID>abc\r\n");
+    for (int i = 0; i < 600; i++)
+        n += snprintf(wire + n, sizeof(wire) - n, "4\r\naaaa\r\n");
+    n += snprintf(wire + n, sizeof(wire) - n, "0\r\n\r\n");
+
+    struct upnphttp h;
+    memset(&h, 0, sizeof(h));
+    h.fd = fd_from_bytes(wire, (size_t)n);
+    h.reqflags = FLAG_CHUNKED;
+    struct cursor xml = { .fd = h.fd, .in = &h.rbuf, .chunked = FIRST_CHUNK };
+
+    int read_chars = 0;
+    while (read_char(&xml) != '\0')
+        read_chars++;
+
+    /* 13 + 508 * 4 = 2045 bytes; the next chunk would make 2049 */
+    ASSERT_INT_EQ(read_chars, 2045);
+    ASSERT_INT_EQ(xml.total, 2045);
+    close(h.fd);
+}
+
+TEST(two_chunks_within_the_total_cap_are_both_read)
+{
+    struct upnphttp h = new_chunked_request("<ObjectID>ab", "c</ObjectID>");
+
+    process_post_content(&h);
+
+    ASSERT_STR_EQ(h.remote_dirpath, "abc");
+    free(h.remote_dirpath);
+}

@@ -74,6 +74,16 @@ content_entry **get_directory_listing(struct upnphttp *h, unsigned int *file_cou
         return NULL;
     }
 
+    // hidden folders are not listed, so they are not browsable either (same
+    // answer as a folder that does not exist)
+    if (path_has_hidden_component(h->remote_dirpath))
+    {
+        PRINT_LOG(E_DEBUG, "Browsing ContentDirectory refused: hidden folder: ObjectID='%s'\n",
+                  h->remote_dirpath);
+        send_http_response(h, HTTP_SERVICE_UNAVAILABLE_503);
+        return NULL;
+    }
+
     PRINT_LOG(E_DEBUG, "Browsing ContentDirectory:\n"
               " * ObjectID: %s\n"
               " * Count: %d\n"
@@ -105,7 +115,7 @@ content_entry **get_directory_listing(struct upnphttp *h, unsigned int *file_cou
     while ((de = readdir(dir)))
     {
         // skip all hidden files
-        if (de->d_name[0] == '.' || de->d_name[0] == '$')
+        if (is_hidden_name(de->d_name))
             continue;
 
         struct stat st;

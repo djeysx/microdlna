@@ -150,3 +150,43 @@ TEST(file_serving_range_beyond_end_of_file_returns_416)
     http_response_free(&resp);
     ASSERT_TRUE(mdlna_stop(&proc));
 }
+
+TEST(hidden_files_and_folders_are_not_served)
+{
+    const char *root = ftest_mkdir();
+    ftest_mkfile_pattern(root, "movie.mp4", FILE_SIZE);
+    ftest_mkpath(root, ".prive");
+    ftest_mkpath(root, "$RECYCLE.BIN");
+    ftest_mkpath(root, "pub");
+    ftest_mkfile_pattern(root, ".prive/film.mkv", FILE_SIZE);
+    ftest_mkfile_pattern(root, "$RECYCLE.BIN/film.mkv", FILE_SIZE);
+    ftest_mkfile_pattern(root, "pub/.film.mkv", FILE_SIZE);
+
+    int port = ftest_alloc_port();
+    struct mdlna_proc proc;
+    mdlna_start(&proc, root, port, NULL);
+
+    const char *paths[] = { "movie.mp4", ".prive/film.mkv", "$RECYCLE.BIN/film.mkv",
+                            "pub/.film.mkv", "pub/../.prive/film.mkv" };
+    int expected[] = { 200, 404, 404, 404, 404 };
+
+    for (int i = 0; i < 5; i++)
+    {
+        char req[256];
+        snprintf(req, sizeof(req),
+                 "GET /MediaItems/%s HTTP/1.1\r\nHost: 127.0.0.1:%d\r\n"
+                 "Connection: close\r\n\r\n", paths[i], port);
+        struct http_response resp;
+        if (http_do_request(port, req, strlen(req), &resp) != 0)
+        {
+            tests_fail(__FILE__, __LINE__, "%s: request failed", paths[i]);
+            continue;
+        }
+        if (resp.status != expected[i])
+            tests_fail(__FILE__, __LINE__, "%s: expected %d, got %d", paths[i],
+                       expected[i], resp.status);
+        http_response_free(&resp);
+    }
+
+    ASSERT_TRUE(mdlna_stop(&proc));
+}

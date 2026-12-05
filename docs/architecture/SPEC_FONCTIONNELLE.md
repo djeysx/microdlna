@@ -106,7 +106,9 @@ Les descriptions sont générées dynamiquement (URLs, UUID, nom convivial, inte
 | `-f` / `--config-file` | Fichier de configuration (format `cle=valeur`) | — |
 | `-p` / `--port` | Port HTTP (1–65535) | 2800 |
 | `-i` / `--network-interface` | Interfaces (liste séparée par des virgules) | Toutes |
-| `-c` / `--max-connections` | Nombre max de connexions simultanées | 10 |
+| `-c` / `--max-connections` | Nombre max de transferts de fichiers simultanés | 16 |
+| `--max-connections-per-ip` | Nombre max de transferts simultanés pour un même client | 8 |
+| `--transfer-timeout` | Secondes sans progression avant coupure d'un transfert (0 = jamais) | 0 |
 | `-t` / `--notify-interval` | Intervalle des annonces SSDP (secondes) | 895 |
 | `-U` / `--uuid` | UUID du dispositif | Généré si non fourni |
 | `-F` / `--friendly-name` | Nom affiché sur les clients | Hostname (sans domaine) |

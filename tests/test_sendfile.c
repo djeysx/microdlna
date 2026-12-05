@@ -6,6 +6,7 @@
 #include "../sendfile.c"
 
 #include <signal.h>
+#include <time.h>
 #include <sys/socket.h>
 
 #include "test.h"
@@ -152,5 +153,29 @@ TEST(send_file_returns_when_peer_closed)
     send_file(sv[0], src, 0, 9);
 
     close(sv[0]);
+    close(src);
+}
+
+TEST(send_file_gives_up_when_the_send_timeout_expires)
+{
+    /* the client reads nothing: with SO_SNDTIMEO the transfer must end
+     * instead of retrying for ever (and so keep its slot) */
+    int sv[2];
+    socketpair(AF_UNIX, SOCK_STREAM, 0, sv);
+
+    struct timeval to = { .tv_sec = 1, .tv_usec = 0 };
+    ASSERT_INT_EQ(setsockopt(sv[0], SOL_SOCKET, SO_SNDTIMEO, &to, sizeof(to)), 0);
+
+    size_t size = 16 * 1024 * 1024;     /* far more than the socket buffers */
+    char *data = calloc(1, size);
+    int src = fd_from_bytes(data, size);
+    free(data);
+
+    time_t before = time(NULL);
+    send_file(sv[0], src, 0, (off_t)size - 1);
+    ASSERT_TRUE(time(NULL) - before < 20);
+
+    close(sv[0]);
+    close(sv[1]);
     close(src);
 }

@@ -71,7 +71,8 @@ sudo systemctl kill -s HUP microdlna
 - The account running the service (`pi` by default) must be able to read the
   files and to enter every folder leading to them.
 - A media folder under `/tmp` is not visible to the service.
-- Names starting with `.` or `$` are hidden.
+- Names starting with `.` or `$` are hidden: they are not listed, and the files in them
+  are not served even when their address is known.
 - Only files with a recognised extension are listed, such as `.mp4`, `.mkv`,
   `.avi`, `.mp3`, `.flac` or `.jpg`.
 
@@ -82,5 +83,7 @@ same file in VLC to tell a player limitation from a server problem.
 
 If several players are streaming at once and the log shows
 `Exceeded max connections`, raise `max_connections`. If it shows
+`Exceeded per-IP limit`, one client is using its `max_connections_per_ip`
+transfers. If it shows
 `Too many HTTP connections`, more than `max_connections` + 4 clients were
 connected at the same moment; this is not expected from normal players.

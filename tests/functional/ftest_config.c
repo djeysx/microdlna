@@ -163,9 +163,49 @@ TEST(invalid_option_values_exit_at_startup)
     const char *bad_connections[] = { "-c", "0", NULL };
     expect_exit_1(bad_connections);
 
+    const char *bad_per_ip[] = { "--max-connections-per-ip", "0", NULL };
+    expect_exit_1(bad_per_ip);
+
+    const char *bad_transfer_timeout[] = { "--transfer-timeout", "-1", NULL };
+    expect_exit_1(bad_transfer_timeout);
+
     const char *bad_level[] = { "-l", "verbose", NULL };
     expect_exit_1(bad_level);
 
     const char *unknown_flag[] = { "--no-such-flag", NULL };
     expect_exit_1(unknown_flag);
+}
+
+TEST(new_options_are_accepted_on_the_command_line_and_in_the_file)
+{
+    const char *conf = write_config("max_connections_per_ip=3\ntransfer_timeout=30\n");
+    int port = ftest_alloc_port();
+    const char *args[] = { "-f", conf, NULL };
+    struct mdlna_proc proc;
+    mdlna_start(&proc, ftest_mkdir(), port, args);
+    ASSERT_TRUE(mdlna_stop(&proc));
+
+    port = ftest_alloc_port();
+    const char *cli[] = { "--max-connections-per-ip", "3", "--transfer-timeout", "0", NULL };
+    mdlna_start(&proc, ftest_mkdir(), port, cli);
+    ASSERT_TRUE(mdlna_stop(&proc));
+}
+
+TEST(help_shows_the_defaults_of_the_connection_limits)
+{
+    const char *bin = getenv("MICRODLNAD_BIN");
+    char cmd[512];
+    snprintf(cmd, sizeof(cmd), "%s --help", bin ? bin : "build/microdlnad");
+
+    FILE *p = popen(cmd, "r");
+    ASSERT_TRUE(p != NULL);
+    char out[8192] = "";
+    size_t n = p ? fread(out, 1, sizeof(out) - 1, p) : 0;
+    out[n] = '\0';
+    if (p)
+        pclose(p);
+
+    ASSERT_STR_CONTAINS(out, "concurrent file transfers, now: 16");
+    ASSERT_STR_CONTAINS(out, "for one client, now: 8");
+    ASSERT_STR_CONTAINS(out, "no limit, now: 0");
 }

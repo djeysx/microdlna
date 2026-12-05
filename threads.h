@@ -28,6 +28,8 @@
  * POSSIBILITY OF SUCH DAMAGE.
  */
 
+#include <netinet/in.h>
+
 void decrement_thread_count(void);
 
 /* Threads allowed beyond max_connections, for requests other than media
@@ -39,11 +41,12 @@ void decrement_thread_count(void);
  * decrement_thread_count() when it ends. */
 int create_thread(void *(*start_routine)(void *), void *arg);
 
-/* Media transfers are capped at max_connections: returns 0 if a slot was
- * taken (give it back with release_transfer_slot()), -1 if all are busy. */
-int acquire_transfer_slot(void);
+/* Media transfers are capped at max_connections, and at
+ * max_connections_per_ip for a given client: returns 0 if a slot was taken
+ * (give it back with release_transfer_slot(), same address), -1 if refused. */
+int acquire_transfer_slot(struct in_addr client);
 
-void release_transfer_slot(void);
+void release_transfer_slot(struct in_addr client);
 
 void init_threads(void);
 

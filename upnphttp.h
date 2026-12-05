@@ -95,6 +95,8 @@ struct upnphttp
      * that worker threads never read the interface table (rewritten on
      * SIGHUP by the main loop) */
     char iface_ip[INET_ADDRSTRLEN];
+    /* IPv4 address of the client (peer of the connection) */
+    struct in_addr client_addr;
 
     /* buffered reads of the request (headers then body) */
     struct httpbuf rbuf;
@@ -144,7 +146,7 @@ struct upnphttp
 /* Hands an accepted connection over to a new thread that reads the request,
  * answers it and closes the socket. Returns -1 (socket left open) if no
  * thread could be started. */
-int start_http_connection(int s, const char *iface_ip);
+int start_http_connection(int s, const char *iface_ip, struct in_addr client_addr);
 
 void send_http_headers(struct upnphttp *h, int respcode, const char *respmsg);
 

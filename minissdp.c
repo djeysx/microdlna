@@ -245,6 +245,11 @@ static void send_ssdp_response(int s, struct sockaddr_in sockname, int st_no,
                      (st_no > 0 ? "::" : ""),
                      (st_no == 0 ? "" : known_service_types[st_no]),
                      (st_no > 1 ? "1" : ""), host, (unsigned int)listening_port);
+    if (l < 0 || l >= (int)sizeof(buf))
+    {
+        PRINT_LOG(E_ERROR, "send_ssdp_response(): truncated output\n");
+        return;
+    }
     PRINT_LOG(E_DEBUG, "Sending M-SEARCH response to %s:%d ST: %s\n",
               inet_ntoa_ts(sockname.sin_addr), ntohs(sockname.sin_port),
               known_service_types[st_no]);

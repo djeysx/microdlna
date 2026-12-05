@@ -7,6 +7,8 @@
 
 #include "../upnpevents.c"
 
+#include <arpa/inet.h>
+
 #include "test.h"
 #include "helpers.h"
 
@@ -80,13 +82,8 @@ TEST(remove_subscriber_in_the_middle_of_the_list)
         strxcpy(sids[i], add_upnpevent_subscriber(CONTENTDIRECTORY_EVENTURL,
                                                   "http://127.0.0.1:1/cb", 300), 42);
 
-    /* the random 4-hex-digit suffix could collide: skip rather than flake */
-    if (strcmp(sids[0], sids[1]) == 0 || strcmp(sids[1], sids[2]) == 0
-        || strcmp(sids[0], sids[2]) == 0)
-    {
-        reset_lists();
-        return;
-    }
+    ASSERT_TRUE(strcmp(sids[0], sids[1]) != 0 && strcmp(sids[1], sids[2]) != 0
+                && strcmp(sids[0], sids[2]) != 0);
 
     ASSERT_INT_EQ(remove_upnpevent_subscriber(sids[1]), 0);
     ASSERT_INT_EQ(count_subscribers(), 2);
@@ -177,17 +174,26 @@ struct event_req
     struct capture *c;
 };
 
-static void event_req_init(struct event_req *r, const char *path, const char *callback,
-                           const char *nt, const char *sid)
+/* the client is at client_ip: a callback must point to that address */
+static void event_req_init_from(struct event_req *r, const char *client_ip,
+                                const char *path, const char *callback,
+                                const char *nt, const char *sid)
 {
     memset(&r->h, 0, sizeof(r->h));
     r->c = capture_open();
     r->h.st = &r->c->st;
     strcpy(r->h.iface_ip, "127.0.0.1");
+    inet_pton(AF_INET, client_ip, &r->h.client_addr);
     r->h.path = strdup(path);
     r->h.req_callback = callback ? strdup(callback) : NULL;
     r->h.req_nt = nt ? strdup(nt) : NULL;
     r->h.req_sid = sid ? strdup(sid) : NULL;
+}
+
+static void event_req_init(struct event_req *r, const char *path, const char *callback,
+                           const char *nt, const char *sid)
+{
+    event_req_init_from(r, "127.0.0.1", path, callback, nt, sid);
 }
 
 static void event_req_free(struct event_req *r)
@@ -227,6 +233,44 @@ TEST(check_event_matrix)
     check_event_status(NULL, NULL, NULL, E_INVALID, "HTTP/1.1 412");
 }
 
+TEST(check_event_refuses_a_callback_that_is_not_the_client)
+{
+    /* the client is 127.0.0.1: any other target would make the server connect
+     * to a third party */
+    const char *refused[] = {
+        "http://192.168.1.1:80/cb",          /* another host */
+        "http://localhost:80/cb",            /* a name */
+        "http://0x7f000001:80/cb",           /* hexadecimal */
+        "http://0177.0.0.1:80/cb",           /* octal */
+        "http://0x0000000000c0a80101/cb",    /* 15+ characters, hex */
+        "http://127.0.0.1.evil.example/cb",  /* longer than an address */
+        "http://1234567890123456/cb",        /* 16 characters */
+        "http://127.0.0.1 /cb",              /* trailing space ... */
+        "http://:80/cb",                     /* empty host */
+        "http:///cb",
+    };
+    for (size_t i = 0; i < sizeof(refused) / sizeof(*refused); i++)
+        check_event_status(refused[i], "upnp:event", NULL, E_INVALID, "HTTP/1.1 412");
+
+    check_event_status("http://127.0.0.1/cb", "upnp:event", NULL, E_SUBSCRIBE, NULL);
+    check_event_status("http://127.0.0.1:49152", "upnp:event", NULL, E_SUBSCRIBE, NULL);
+}
+
+TEST(check_event_accepts_the_callback_of_the_client_itself)
+{
+    struct event_req r;
+    event_req_init_from(&r, "192.168.1.20", CONTENTDIRECTORY_EVENTURL,
+                        "http://192.168.1.20:5000/evt", "upnp:event", NULL);
+    ASSERT_INT_EQ(check_event(&r.h), E_SUBSCRIBE);
+    event_req_free(&r);
+
+    event_req_init_from(&r, "192.168.1.20", CONTENTDIRECTORY_EVENTURL,
+                        "http://192.168.1.21:5000/evt", "upnp:event", NULL);
+    ASSERT_INT_EQ(check_event(&r.h), E_INVALID);
+    ASSERT_STR_CONTAINS(capture_text(r.c), "HTTP/1.1 412");
+    event_req_free(&r);
+}
+
 TEST(subscribe_response_carries_sid_and_timeout_headers)
 {
     /* send_http_response_helper() used to overwrite h->respflags with
@@ -245,6 +289,92 @@ TEST(subscribe_response_carries_sid_and_timeout_headers)
     ASSERT_INT_EQ(count_subscribers(), 1);
 
     event_req_free(&r);
+    reset_lists();
+}
+
+static void subscribe_with_timeout(int requested, int expected)
+{
+    struct event_req r;
+    event_req_init(&r, CONTENTDIRECTORY_EVENTURL, "http://127.0.0.1:1/cb", "upnp:event", NULL);
+    r.h.req_timeout = requested;
+
+    process_http_subscribe_upnphttp(&r.h);
+
+    char expect[32];
+    snprintf(expect, sizeof(expect), "Timeout: Second-%d", expected);
+    ASSERT_STR_CONTAINS(capture_text(r.c), expect);
+
+    /* what is announced is what is applied */
+    ASSERT_TRUE(subscriberlist->timeout >= time(NULL) + expected - 1);
+    ASSERT_TRUE(subscriberlist->timeout <= time(NULL) + expected + 1);
+
+    event_req_free(&r);
+    reset_lists();
+}
+
+TEST(subscribe_timeout_is_bounded_and_defaults_to_300)
+{
+    subscribe_with_timeout(0, 300);         /* absent or "infinite" */
+    subscribe_with_timeout(-5, 300);
+    subscribe_with_timeout(86400, 300);
+    subscribe_with_timeout(1801, 300);
+    subscribe_with_timeout(1800, 1800);
+    subscribe_with_timeout(60, 60);
+}
+
+TEST(subscribers_are_capped_and_an_expired_one_frees_its_place)
+{
+    for (int i = 0; i < MAX_SUBSCRIBERS; i++)
+        ASSERT_NOT_NULL(add_upnpevent_subscriber(CONTENTDIRECTORY_EVENTURL,
+                                                 "http://127.0.0.1:1/cb", 300));
+    ASSERT_INT_EQ(count_subscribers(), MAX_SUBSCRIBERS);
+    ASSERT_NULL(add_upnpevent_subscriber(CONTENTDIRECTORY_EVENTURL,
+                                         "http://127.0.0.1:1/cb", 300));
+    ASSERT_INT_EQ(count_subscribers(), MAX_SUBSCRIBERS);
+
+    /* the answer to the client is 412 */
+    struct event_req r;
+    event_req_init(&r, CONTENTDIRECTORY_EVENTURL, "http://127.0.0.1:1/cb", "upnp:event", NULL);
+    process_http_subscribe_upnphttp(&r.h);
+    ASSERT_STR_CONTAINS(capture_text(r.c), "HTTP/1.1 412");
+    event_req_free(&r);
+
+    upnpevents_clear_notify_list();
+    for (struct subscriber *sub = subscriberlist; sub; sub = sub->next)
+        sub->notify = NULL;
+    subscriberlist->timeout = time(NULL) - 1;
+    upnpevents_removed_timedout_subs();
+    ASSERT_INT_EQ(count_subscribers(), MAX_SUBSCRIBERS - 1);
+
+    ASSERT_NOT_NULL(add_upnpevent_subscriber(CONTENTDIRECTORY_EVENTURL,
+                                             "http://127.0.0.1:1/cb", 300));
+    reset_lists();
+}
+
+TEST(sids_are_random_version_4_uuids)
+{
+    char a[42], b[42];
+    strxcpy(a, add_upnpevent_subscriber(CONTENTDIRECTORY_EVENTURL,
+                                        "http://127.0.0.1:1/cb", 300), sizeof(a));
+    strxcpy(b, add_upnpevent_subscriber(CONTENTDIRECTORY_EVENTURL,
+                                        "http://127.0.0.1:1/cb", 300), sizeof(b));
+
+    ASSERT_TRUE(strcmp(a, b) != 0);
+
+    const char *sids[] = { a, b };
+    for (int i = 0; i < 2; i++)
+    {
+        const char *sid = sids[i];
+        ASSERT_INT_EQ(strlen(sid), 41);
+        ASSERT_TRUE(strncmp(sid, "uuid:", 5) == 0);
+        ASSERT_TRUE(sid[13] == '-' && sid[18] == '-' && sid[23] == '-' && sid[28] == '-');
+        ASSERT_TRUE(sid[19] == '4');                          /* version */
+        ASSERT_TRUE(strchr("89ab", sid[24]) != NULL);         /* variant */
+        for (int j = 5; j < 41; j++)
+            if (j != 13 && j != 18 && j != 23 && j != 28)
+                ASSERT_TRUE((sid[j] >= '0' && sid[j] <= '9')
+                            || (sid[j] >= 'a' && sid[j] <= 'f'));
+    }
     reset_lists();
 }
 
@@ -341,10 +471,10 @@ TEST(notify_callback_without_port_or_path)
     reset_lists();
 }
 
-TEST(notify_callback_oversized_host_and_port_stay_in_bounds)
+TEST(notify_callback_with_oversized_port_stays_in_bounds)
 {
     struct upnp_event_notify *obj =
-        connect_with_callback("http://1234567890123456789012345:123456789012/p");
+        connect_with_callback("http://127.0.0.1:123456789012/p");
     ASSERT_NOT_NULL(obj);
     if (obj)
     {
@@ -352,4 +482,24 @@ TEST(notify_callback_oversized_host_and_port_stay_in_bounds)
         ASSERT_TRUE(strlen(obj->portstr) <= sizeof(obj->portstr) - 1);
     }
     reset_lists();
+}
+
+TEST(notify_callback_host_that_is_not_dotted_decimal_never_connects)
+{
+    /* a name or an hex/octal host used to give 0.0.0.0, the machine itself */
+    const char *bad[] = {
+        "http://localhost:6379/x",
+        "http://1234567890123456789012345:80/p",
+        "http://0x7f000001:6379/x",
+        "http://0177.0.0.1:6379/x",
+        "http://:6379/x",
+    };
+    for (size_t i = 0; i < sizeof(bad) / sizeof(*bad); i++)
+    {
+        struct upnp_event_notify *obj = connect_with_callback(bad[i]);
+        ASSERT_NOT_NULL(obj);
+        if (obj)
+            ASSERT_INT_EQ(obj->state, EError);
+        reset_lists();
+    }
 }

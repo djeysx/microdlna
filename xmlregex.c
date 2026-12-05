@@ -58,6 +58,7 @@ struct cursor
     struct httpbuf *in;         /* bytes already received with the headers come first */
     int bytes_left;
     int chunked;
+    int total;                  /* chunk bytes accepted so far */
 };
 
 
@@ -119,10 +120,12 @@ static char read_char(struct cursor *xml)
         if (endptr == &buf[0] || *endptr != '\r')
             return '\0';
 
+        // the whole body is capped like a Content-Length body is
         if (next_byte(xml) != '\n' || chunklen < 1
-            || chunklen > 2048)
+            || chunklen > 2048 - xml->total)
             return '\0';
 
+        xml->total += chunklen;
         xml->bytes_left = chunklen;
     }
 
@@ -135,6 +138,7 @@ static void process_name_value_pair(struct upnphttp *h, const char *name,
 {
     if (strcmp(name, "ObjectID") == 0 || strcmp(name, "ContainerID") == 0)
     {
+        free(h->remote_dirpath);
         h->remote_dirpath = safe_strdup(value);
     }
     else if (strcmp(name, "StartingIndex") == 0)
@@ -160,6 +164,7 @@ void process_post_content(struct upnphttp *h)
 
     xml.fd = h->fd;
     xml.in = &h->rbuf;
+    xml.total = 0;
     if (h->reqflags & FLAG_CHUNKED)
     {
         xml.chunked = FIRST_CHUNK;

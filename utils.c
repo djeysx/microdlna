@@ -15,12 +15,22 @@
  * You should have received a copy of the GNU General Public License
  * along with MicroDLNA. If not, see <http://www.gnu.org/licenses/>.
  */
+#include <errno.h>
+#include <fcntl.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <unistd.h>
 #include <arpa/inet.h>
 #include <sys/socket.h>
+
+#if defined(__linux__) && defined(__has_include)
+#if __has_include(<sys/random.h>)
+#include <sys/random.h>
+#define HAVE_GETRANDOM
+#endif
+#endif
 
 #include "utils.h"
 #include "log.h"
@@ -218,6 +228,78 @@ int sanitise_path(char *path)
 
     *w = '\0';
     return 1;
+}
+
+/* entries starting with '.' or '$' are hidden: same rule for listings and
+ * for direct access */
+int is_hidden_name(const char *name)
+{
+    return name[0] == '.' || name[0] == '$';
+}
+
+/* path already cleaned by sanitise_path(): no leading or doubled '/', no
+ * "." or ".." component */
+int path_has_hidden_component(const char *path)
+{
+    for (const char *p = path; *p;)
+    {
+        if (is_hidden_name(p))
+            return 1;
+
+        p = strchr(p, '/');
+        if (!p)
+            break;
+        p++;
+    }
+    return 0;
+}
+
+int random_bytes(void *buf, size_t n)
+{
+#if defined(__APPLE__) || defined(__FreeBSD__) || defined(__NetBSD__) \
+    || defined(__OpenBSD__)
+    arc4random_buf(buf, n);
+    return 0;
+#else
+    unsigned char *p = buf;
+
+#if defined(HAVE_GETRANDOM)
+    while (n > 0)
+    {
+        ssize_t r = getrandom(p, n, 0);
+        if (r < 0)
+        {
+            if (errno == EINTR)
+                continue;
+            break;              /* e.g. ENOSYS on an old kernel: use /dev/urandom */
+        }
+        p += r;
+        n -= (size_t)r;
+    }
+    if (n == 0)
+        return 0;
+#endif
+
+    int fd = open("/dev/urandom", O_RDONLY | O_CLOEXEC);
+    if (fd < 0)
+        return -1;
+
+    while (n > 0)
+    {
+        ssize_t r = read(fd, p, n);
+        if (r < 0 && errno == EINTR)
+            continue;
+        if (r <= 0)
+        {
+            close(fd);
+            return -1;
+        }
+        p += r;
+        n -= (size_t)r;
+    }
+    close(fd);
+    return 0;
+#endif
 }
 
 // "safe" memory functions
