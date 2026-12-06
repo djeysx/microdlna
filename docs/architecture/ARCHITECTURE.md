@@ -63,18 +63,16 @@ microdlna/
 ├── Tests unitaires
 │   └── tests/
 │       ├── support/       # harness maison (TEST(), assertions, stubs, helpers)
-│       ├── test_*.c       # un fichier par module testé (docs/dev/tests/UNIT_TESTS.md)
+│       ├── test_*.c       # un fichier par module testé (docs/tests/UNIT_TESTS.md)
 │       └── functional/    # tests de bout en bout sur le binaire (ftest_*.c,
-│                          #   docs/dev/tests/FUNCTIONAL_TESTS.md)
+│                          #   docs/tests/FUNCTIONAL_TESTS.md)
 │
 └── Documentation / déploiement
     ├── microdlna.pod  # Source de la page man
     └── docs/
         ├── CONFIGURATION.md, INSTALLATION.md, TROUBLESHOOTING.md, Icons.md
-        └── dev/
-            ├── architecture/  # ARCHITECTURE.md, SPEC_FONCTIONNELLE.md, ECHANGES_RESEAU.md
-            ├── tests/         # UNIT_TESTS.md, FUNCTIONAL_TESTS.md
-            └── perf/          # analyses de performance
+        ├── architecture/  # ARCHITECTURE.md, SPEC_FONCTIONNELLE.md, ECHANGES_RESEAU.md
+        └── tests/         # UNIT_TESTS.md, FUNCTIONAL_TESTS.md
 ```
 
 ---
