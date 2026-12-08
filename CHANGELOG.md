@@ -3,7 +3,7 @@
 Changes made in this fork of
 [microdlna](https://github.com/mjfwalsh/microdlna).
 
-## 1.2.0-SNAPSHOT
+## 1.2.0
 
 ### Added
 

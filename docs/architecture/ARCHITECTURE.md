@@ -1,6 +1,6 @@
 # Document d'architecture — MicroDLNA
 
-**Version :** 1.2  
+**Version :** 1.2.0  
 **Projet :** MicroDLNA  
 **Date :** 2026
 
