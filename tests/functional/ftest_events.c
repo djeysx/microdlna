@@ -222,8 +222,7 @@ TEST(expired_subscription_can_no_longer_be_renewed)
     if (eventsink_accept(sink, 3000, 1, &notify) == 0)
         http_response_free(&notify);
 
-    struct timespec wait = { .tv_sec = 2, .tv_nsec = 200 * 1000 * 1000 };
-    nanosleep(&wait, NULL);
+    ftest_sleep_ms(2200);
 
     ASSERT_INT_EQ(sid_request(port, "SUBSCRIBE", sid), 412);
 

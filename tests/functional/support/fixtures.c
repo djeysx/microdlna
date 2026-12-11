@@ -8,6 +8,7 @@
 #include <string.h>
 #include <sys/stat.h>
 #include <sys/types.h>
+#include <time.h>
 
 #include "fixtures.h"
 
@@ -92,4 +93,10 @@ void ftest_mkfile_pattern(const char *root, const char *relpath, size_t size)
     }
 
     fclose(fh);
+}
+
+void ftest_sleep_ms(long ms)
+{
+    struct timespec ts = { .tv_sec = ms / 1000, .tv_nsec = (ms % 1000) * 1000 * 1000 };
+    nanosleep(&ts, NULL);
 }

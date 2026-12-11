@@ -17,19 +17,6 @@
 #include "support/netutil.h"
 #include "support/process.h"
 
-static int write_all(int fd, const char *buf, size_t len)
-{
-    size_t sent = 0;
-    while (sent < len)
-    {
-        ssize_t n = write(fd, buf + sent, len - sent);
-        if (n <= 0)
-            return -1;
-        sent += (size_t)n;
-    }
-    return 0;
-}
-
 #define BIG_FILE_SIZE (4 * 1024 * 1024)
 
 TEST(max_connections_limit_returns_500_once_saturated_then_recovers)
@@ -51,8 +38,8 @@ TEST(max_connections_limit_returns_500_once_saturated_then_recovers)
     ASSERT_TRUE(fd_a >= 0);
     ASSERT_TRUE(fd_b >= 0);
 
-    ASSERT_INT_EQ(write_all(fd_a, req, strlen(req)), 0);
-    ASSERT_INT_EQ(write_all(fd_b, req, strlen(req)), 0);
+    ASSERT_INT_EQ(http_write_all(fd_a, req, strlen(req)), 0);
+    ASSERT_INT_EQ(http_write_all(fd_b, req, strlen(req)), 0);
 
     /* Confirm both transfers actually started -- headers for a file
      * response are only sent from inside serve_file(), i.e. after
@@ -67,8 +54,7 @@ TEST(max_connections_limit_returns_500_once_saturated_then_recovers)
 
     /* Give the now-running serve_file threads a moment to actually block
      * in write()/sendfile(), rather than just having sent their headers. */
-    struct timespec settle = { .tv_sec = 0, .tv_nsec = 200 * 1000 * 1000 };
-    nanosleep(&settle, NULL);
+    ftest_sleep_ms(200);
 
     struct http_response resp;
     if (http_do_request(port, req, strlen(req), &resp) != 0)
@@ -89,19 +75,7 @@ TEST(max_connections_limit_returns_500_once_saturated_then_recovers)
      * happens isn't something to hard-code a timing assumption around. */
     close(fd_a);
 
-    int recovered = 0;
-    for (int attempt = 0; attempt < 40 && !recovered; attempt++)
-    {
-        if (http_do_request(port, req, strlen(req), &resp) == 0)
-        {
-            if (resp.status == 200)
-                recovered = 1;
-            http_response_free(&resp);
-        }
-        struct timespec nap = { .tv_sec = 0, .tv_nsec = 50 * 1000 * 1000 };
-        nanosleep(&nap, NULL);
-    }
-    ASSERT_TRUE(recovered);
+    ASSERT_TRUE(http_wait_until_status(port, req, 200, 40, 50));
 
     close(fd_b);
     ASSERT_TRUE(mdlna_stop(&proc));
@@ -192,8 +166,7 @@ TEST(silent_client_does_not_delay_other_requests)
      * (SO_RCVTIMEO) for it -- in that connection's thread only */
     int silent = http_connect(port);
     ASSERT_TRUE(silent >= 0);
-    struct timespec settle = { .tv_sec = 0, .tv_nsec = 100 * 1000 * 1000 };
-    nanosleep(&settle, NULL);
+    ftest_sleep_ms(100);
 
     char req[256];
     snprintf(req, sizeof(req), "GET /rootDesc.xml HTTP/1.1\r\nHost: 127.0.0.1:%d\r\n\r\n",
@@ -231,8 +204,8 @@ TEST(browse_still_answers_while_transfers_are_saturated)
     int fd_b = http_connect(port);
     ASSERT_TRUE(fd_a >= 0);
     ASSERT_TRUE(fd_b >= 0);
-    ASSERT_INT_EQ(write_all(fd_a, req, strlen(req)), 0);
-    ASSERT_INT_EQ(write_all(fd_b, req, strlen(req)), 0);
+    ASSERT_INT_EQ(http_write_all(fd_a, req, strlen(req)), 0);
+    ASSERT_INT_EQ(http_write_all(fd_b, req, strlen(req)), 0);
     ASSERT_INT_EQ(http_read_status_only(fd_a), 200);
     ASSERT_INT_EQ(http_read_status_only(fd_b), 200);
 
@@ -270,7 +243,7 @@ TEST(browse_still_answers_while_transfers_are_saturated)
 static int start_pinned_transfer(int port, const char *req)
 {
     int fd = http_connect(port);
-    if (fd < 0 || write_all(fd, req, strlen(req)) != 0)
+    if (fd < 0 || http_write_all(fd, req, strlen(req)) != 0)
         return -1;
     return http_read_status_only(fd) == 200 ? fd : -1;
 }
@@ -295,8 +268,7 @@ TEST(per_ip_limit_refuses_the_third_transfer_of_one_client)
     ASSERT_TRUE(fd_a >= 0);
     ASSERT_TRUE(fd_b >= 0);
 
-    struct timespec settle = { .tv_sec = 0, .tv_nsec = 200 * 1000 * 1000 };
-    nanosleep(&settle, NULL);
+    ftest_sleep_ms(200);
 
     struct http_response resp;
     ASSERT_INT_EQ(http_do_request(port, req, strlen(req), &resp), 0);
@@ -313,19 +285,7 @@ TEST(per_ip_limit_refuses_the_third_transfer_of_one_client)
 
     /* closing one transfer gives its place back */
     close(fd_a);
-    int recovered = 0;
-    for (int attempt = 0; attempt < 40 && !recovered; attempt++)
-    {
-        if (http_do_request(port, req, strlen(req), &resp) == 0)
-        {
-            if (resp.status == 200)
-                recovered = 1;
-            http_response_free(&resp);
-        }
-        struct timespec nap = { .tv_sec = 0, .tv_nsec = 50 * 1000 * 1000 };
-        nanosleep(&nap, NULL);
-    }
-    ASSERT_TRUE(recovered);
+    ASSERT_TRUE(http_wait_until_status(port, req, 200, 40, 50));
 
     close(fd_b);
     ASSERT_TRUE(mdlna_stop(&proc));
@@ -361,10 +321,9 @@ TEST(stalled_transfer_is_dropped_after_the_transfer_timeout)
     int recovered = 0;
     for (int attempt = 0; attempt < 60 && !recovered; attempt++)
     {
-        struct timespec nap = { .tv_sec = 0, .tv_nsec = 250 * 1000 * 1000 };
-        nanosleep(&nap, NULL);
+        ftest_sleep_ms(250);
         int fd = http_connect(port);
-        if (fd >= 0 && write_all(fd, req, strlen(req)) == 0 && http_read_status_only(fd) == 200)
+        if (fd >= 0 && http_write_all(fd, req, strlen(req)) == 0 && http_read_status_only(fd) == 200)
             recovered = 1;
         if (fd >= 0)
             close(fd);

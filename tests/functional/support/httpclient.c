@@ -7,6 +7,7 @@
 #include <sys/socket.h>
 #include <unistd.h>
 
+#include "fixtures.h"
 #include "httpclient.h"
 
 #define READ_CHUNK 4096
@@ -378,4 +379,35 @@ size_t soap_browse_request(char *buf, size_t cap, int port, const char *object_i
         "\r\n"
         "%s",
         port, body_len, body);
+}
+
+int http_write_all(int fd, const char *buf, size_t len)
+{
+    size_t sent = 0;
+    while (sent < len)
+    {
+        ssize_t n = write(fd, buf + sent, len - sent);
+        if (n <= 0)
+            return -1;
+        sent += (size_t)n;
+    }
+    return 0;
+}
+
+int http_wait_until_status(int port, const char *req, int status, int attempts,
+                           long interval_ms)
+{
+    int reached = 0;
+    for (int attempt = 0; attempt < attempts && !reached; attempt++)
+    {
+        struct http_response resp;
+        if (http_do_request(port, req, strlen(req), &resp) == 0)
+        {
+            if (resp.status == status)
+                reached = 1;
+            http_response_free(&resp);
+        }
+        ftest_sleep_ms(interval_ms);
+    }
+    return reached;
 }

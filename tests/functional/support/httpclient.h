@@ -70,3 +70,11 @@ int http_get_status(int port, const char *path);
 size_t soap_browse_request(char *buf, size_t cap, int port, const char *object_id,
                            const char *browse_flag, const char *start_index,
                            const char *requested_count);
+
+/* Writes the whole buffer to fd; returns 0, or -1 on a write error. */
+int http_write_all(int fd, const char *buf, size_t len);
+
+/* Sends `req` up to `attempts` times, `interval_ms` apart, until the server
+ * answers with `status`. Returns 1 if it did, 0 otherwise. */
+int http_wait_until_status(int port, const char *req, int status, int attempts,
+                           long interval_ms);

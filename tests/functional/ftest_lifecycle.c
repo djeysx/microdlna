@@ -17,12 +17,6 @@
 #include "support/process.h"
 #include "support/ssdpclient.h"
 
-static void nap_ms(long ms)
-{
-    struct timespec ts = { .tv_sec = ms / 1000, .tv_nsec = (ms % 1000) * 1000 * 1000 };
-    nanosleep(&ts, NULL);
-}
-
 TEST(sigterm_after_handling_requests_exits_cleanly)
 {
     const char *root = ftest_mkdir();
@@ -58,7 +52,7 @@ TEST(sighup_reloads_interfaces_and_server_keeps_working)
     for (int i = 0; i < 3; i++)
     {
         kill(proc.pid, SIGHUP);
-        nap_ms(200);
+        ftest_sleep_ms(200);
 
         ASSERT_INT_EQ(http_get_status(port, "/rootDesc.xml"), 200);
 
@@ -103,7 +97,7 @@ TEST(sigterm_during_a_stalled_transfer_still_exits_in_time)
     snprintf(req, sizeof(req), "GET /MediaItems/big.mp4 HTTP/1.1\r\nHost: 127.0.0.1:%d\r\n\r\n", port);
     ASSERT_TRUE(write(fd, req, strlen(req)) > 0);
     ASSERT_INT_EQ(http_read_status_only(fd), 200);
-    nap_ms(200);
+    ftest_sleep_ms(200);
 
     ASSERT_TRUE(mdlna_stop(&proc));
     close(fd);

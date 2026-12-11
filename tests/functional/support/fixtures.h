@@ -22,3 +22,6 @@ void ftest_mkpath(const char *root, const char *relpath);
  * file sized via fseek+fputc, this lets a test assert on the actual bytes
  * a request returns, not just on sizes. */
 void ftest_mkfile_pattern(const char *root, const char *relpath, size_t size);
+
+/* Sleeps for `ms` milliseconds. */
+void ftest_sleep_ms(long ms);
