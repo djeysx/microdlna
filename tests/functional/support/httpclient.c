@@ -1,6 +1,7 @@
 #include <arpa/inet.h>
 #include <netinet/in.h>
 #include <stdlib.h>
+#include <stdio.h>
 #include <string.h>
 #include <strings.h>
 #include <sys/socket.h>
@@ -323,4 +324,58 @@ int http_read_status_only(int fd)
 
     free(buf);
     return status;
+}
+
+int http_request(int port, const char *method, const char *path,
+                 const char *extra_headers, struct http_response *resp)
+{
+    char req[2048];
+    snprintf(req, sizeof(req), "%s %s HTTP/1.1\r\nHost: 127.0.0.1:%d\r\n%s\r\n",
+             method, path, port, extra_headers ? extra_headers : "");
+    struct http_response local;
+    struct http_response *r = resp ? resp : &local;
+    if (http_do_request(port, req, strlen(req), r) != 0)
+        return -1;
+    int status = r->status;
+    if (!resp)
+        http_response_free(r);
+    return status;
+}
+
+int http_get_status(int port, const char *path)
+{
+    return http_request(port, "GET", path, "Connection: close\r\n", NULL);
+}
+
+size_t soap_browse_request(char *buf, size_t cap, int port, const char *object_id,
+                           const char *browse_flag, const char *start_index,
+                           const char *requested_count)
+{
+    char body[1024];
+    int body_len = snprintf(body, sizeof(body),
+        "<?xml version=\"1.0\"?>"
+        "<s:Envelope xmlns:s=\"http://schemas.xmlsoap.org/soap/envelope/\">"
+        "<s:Body>"
+        "<u:Browse xmlns:u=\"urn:schemas-upnp-org:service:ContentDirectory:1\">"
+        "<ObjectID>%s</ObjectID>"
+        "<BrowseFlag>%s</BrowseFlag>"
+        "<Filter>*</Filter>"
+        "<StartingIndex>%s</StartingIndex>"
+        "<RequestedCount>%s</RequestedCount>"
+        "<SortCriteria></SortCriteria>"
+        "</u:Browse>"
+        "</s:Body>"
+        "</s:Envelope>",
+        object_id, browse_flag, start_index, requested_count);
+
+    return (size_t)snprintf(buf, cap,
+        "POST /ctl/ContentDir HTTP/1.1\r\n"
+        "Host: 127.0.0.1:%d\r\n"
+        "Connection: close\r\n"
+        "SOAPAction: \"urn:schemas-upnp-org:service:ContentDirectory:1#Browse\"\r\n"
+        "Content-Type: text/xml; charset=\"utf-8\"\r\n"
+        "Content-Length: %d\r\n"
+        "\r\n"
+        "%s",
+        port, body_len, body);
 }

@@ -17,19 +17,6 @@
 #include "support/process.h"
 #include "support/ssdpclient.h"
 
-static int get_status(int port, const char *path)
-{
-    char req[256];
-    snprintf(req, sizeof(req),
-             "GET %s HTTP/1.1\r\nHost: 127.0.0.1:%d\r\nConnection: close\r\n\r\n", path, port);
-    struct http_response resp;
-    if (http_do_request(port, req, strlen(req), &resp) != 0)
-        return -1;
-    int status = resp.status;
-    http_response_free(&resp);
-    return status;
-}
-
 static void nap_ms(long ms)
 {
     struct timespec ts = { .tv_sec = ms / 1000, .tv_nsec = (ms % 1000) * 1000 * 1000 };
@@ -45,8 +32,8 @@ TEST(sigterm_after_handling_requests_exits_cleanly)
     struct mdlna_proc proc;
     mdlna_start(&proc, root, port, NULL);
 
-    ASSERT_INT_EQ(get_status(port, "/rootDesc.xml"), 200);
-    ASSERT_INT_EQ(get_status(port, "/MediaItems/movie.mp4"), 200);
+    ASSERT_INT_EQ(http_get_status(port, "/rootDesc.xml"), 200);
+    ASSERT_INT_EQ(http_get_status(port, "/MediaItems/movie.mp4"), 200);
 
     ASSERT_TRUE(mdlna_stop(&proc));
 }
@@ -57,7 +44,7 @@ TEST(sigint_exits_cleanly_like_sigterm)
     struct mdlna_proc proc;
     mdlna_start(&proc, ftest_mkdir(), port, NULL);
 
-    ASSERT_INT_EQ(get_status(port, "/rootDesc.xml"), 200);
+    ASSERT_INT_EQ(http_get_status(port, "/rootDesc.xml"), 200);
 
     ASSERT_TRUE(mdlna_stop_with(&proc, SIGINT));
 }
@@ -73,7 +60,7 @@ TEST(sighup_reloads_interfaces_and_server_keeps_working)
         kill(proc.pid, SIGHUP);
         nap_ms(200);
 
-        ASSERT_INT_EQ(get_status(port, "/rootDesc.xml"), 200);
+        ASSERT_INT_EQ(http_get_status(port, "/rootDesc.xml"), 200);
 
         char reply[1024];
         ASSERT_INT_EQ(ssdp_msearch("upnp:rootdevice", 1000, reply, sizeof(reply)), 1);
@@ -93,7 +80,7 @@ TEST(sighup_during_traffic_does_not_break_requests)
     for (int i = 0; i < 20; i++)
     {
         kill(proc.pid, SIGHUP);
-        ASSERT_INT_EQ(get_status(port, "/rootDesc.xml"), 200);
+        ASSERT_INT_EQ(http_get_status(port, "/rootDesc.xml"), 200);
     }
 
     ASSERT_TRUE(mdlna_stop(&proc));
@@ -136,6 +123,6 @@ TEST(starting_with_the_current_uid_as_a_non_root_user_still_works)
     int port = ftest_alloc_port();
     struct mdlna_proc proc;
     mdlna_start(&proc, ftest_mkdir(), port, args);
-    ASSERT_INT_EQ(get_status(port, "/rootDesc.xml"), 200);
+    ASSERT_INT_EQ(http_get_status(port, "/rootDesc.xml"), 200);
     ASSERT_TRUE(mdlna_stop(&proc));
 }

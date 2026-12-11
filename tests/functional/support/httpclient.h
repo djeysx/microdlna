@@ -52,3 +52,21 @@ int http_read_message(int fd, int is_request, struct http_response *out);
  * file past what fits in the kernel socket buffers. Returns the HTTP
  * status code, or -1 on error. */
 int http_read_status_only(int fd);
+
+/* Sends "<method> <path> HTTP/1.1" with a correct Host header plus
+ * extra_headers (NULL or complete "Name: value\r\n" lines), and returns the
+ * HTTP status, or -1 on a connection or framing error. The response is
+ * stored in *resp if non-NULL (the caller then frees it with
+ * http_response_free()). */
+int http_request(int port, const char *method, const char *path,
+                 const char *extra_headers, struct http_response *resp);
+
+/* GET <path> with "Connection: close"; returns the HTTP status, or -1. */
+int http_get_status(int port, const char *path);
+
+/* Builds a complete ContentDirectory Browse POST (Connection: close) into
+ * buf and returns its length. start_index and requested_count are strings
+ * so that boundary tests can send out-of-range or non-numeric values. */
+size_t soap_browse_request(char *buf, size_t cap, int port, const char *object_id,
+                           const char *browse_flag, const char *start_index,
+                           const char *requested_count);

@@ -23,33 +23,10 @@
 static size_t build_browse_request(char *buf, size_t cap, int port, const char *object_id,
                                     const char *flag, int start, int count)
 {
-    char body[1024];
-    int body_len = snprintf(body, sizeof(body),
-        "<?xml version=\"1.0\"?>"
-        "<s:Envelope xmlns:s=\"http://schemas.xmlsoap.org/soap/envelope/\">"
-        "<s:Body>"
-        "<u:Browse xmlns:u=\"urn:schemas-upnp-org:service:ContentDirectory:1\">"
-        "<ObjectID>%s</ObjectID>"
-        "<BrowseFlag>%s</BrowseFlag>"
-        "<Filter>*</Filter>"
-        "<StartingIndex>%d</StartingIndex>"
-        "<RequestedCount>%d</RequestedCount>"
-        "<SortCriteria></SortCriteria>"
-        "</u:Browse>"
-        "</s:Body>"
-        "</s:Envelope>",
-        object_id, flag, start, count);
-
-    return (size_t)snprintf(buf, cap,
-        "POST /ctl/ContentDir HTTP/1.1\r\n"
-        "Host: 127.0.0.1:%d\r\n"
-        "Connection: close\r\n"
-        "SOAPAction: \"urn:schemas-upnp-org:service:ContentDirectory:1#Browse\"\r\n"
-        "Content-Type: text/xml; charset=\"utf-8\"\r\n"
-        "Content-Length: %d\r\n"
-        "\r\n"
-        "%s",
-        port, body_len, body);
+    char start_str[16], count_str[16];
+    snprintf(start_str, sizeof(start_str), "%d", start);
+    snprintf(count_str, sizeof(count_str), "%d", count);
+    return soap_browse_request(buf, cap, port, object_id, flag, start_str, count_str);
 }
 
 /* In-place XML entity decoding of the five predefined entities. */

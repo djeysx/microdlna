@@ -13,13 +13,8 @@
 
 static void get_and_check(int port, const char *path, const char *expect_fragment)
 {
-    char req[256];
-    snprintf(req, sizeof(req),
-             "GET %s HTTP/1.1\r\nHost: 127.0.0.1:%d\r\nConnection: close\r\n\r\n",
-             path, port);
-
     struct http_response resp;
-    if (http_do_request(port, req, strlen(req), &resp) != 0)
+    if (http_request(port, "GET", path, "Connection: close\r\n", &resp) < 0)
     {
         tests_fail(__FILE__, __LINE__, "request to %s failed", path);
         return;

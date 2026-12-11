@@ -17,33 +17,8 @@
 static size_t build_browse_request(char *buf, size_t cap, int port,
                                     const char *object_id, const char *requested_count)
 {
-    char body[512];
-    int body_len = snprintf(body, sizeof(body),
-        "<?xml version=\"1.0\"?>"
-        "<s:Envelope xmlns:s=\"http://schemas.xmlsoap.org/soap/envelope/\">"
-        "<s:Body>"
-        "<u:Browse xmlns:u=\"urn:schemas-upnp-org:service:ContentDirectory:1\">"
-        "<ObjectID>%s</ObjectID>"
-        "<BrowseFlag>BrowseDirectChildren</BrowseFlag>"
-        "<Filter>*</Filter>"
-        "<StartingIndex>0</StartingIndex>"
-        "<RequestedCount>%s</RequestedCount>"
-        "<SortCriteria></SortCriteria>"
-        "</u:Browse>"
-        "</s:Body>"
-        "</s:Envelope>",
-        object_id, requested_count);
-
-    return (size_t)snprintf(buf, cap,
-        "POST /ctl/ContentDir HTTP/1.1\r\n"
-        "Host: 127.0.0.1:%d\r\n"
-        "Connection: close\r\n"
-        "SOAPAction: \"urn:schemas-upnp-org:service:ContentDirectory:1#Browse\"\r\n"
-        "Content-Type: text/xml; charset=\"utf-8\"\r\n"
-        "Content-Length: %d\r\n"
-        "\r\n"
-        "%s",
-        port, body_len, body);
+    return soap_browse_request(buf, cap, port, object_id, "BrowseDirectChildren", "0",
+                               requested_count);
 }
 
 static void check_200_with_both_files(int port, const char *requested_count)

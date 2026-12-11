@@ -29,12 +29,8 @@ static const char *write_config(const char *content)
 /* Returns the rootDesc.xml body (caller frees), or NULL. */
 static char *get_rootdesc(int port)
 {
-    char req[256];
-    snprintf(req, sizeof(req),
-             "GET /rootDesc.xml HTTP/1.1\r\nHost: 127.0.0.1:%d\r\nConnection: close\r\n\r\n",
-             port);
     struct http_response resp;
-    if (http_do_request(port, req, strlen(req), &resp) != 0)
+    if (http_request(port, "GET", "/rootDesc.xml", "Connection: close\r\n", &resp) < 0)
         return NULL;
     char *body = resp.body;
     resp.body = NULL;

@@ -44,16 +44,6 @@ static int header_value(const char *headers, const char *name, char *out, size_t
     return -1;
 }
 
-static int gena_request(int port, const char *method, const char *path,
-                        const char *extra_headers, struct http_response *resp)
-{
-    char req[1024];
-    snprintf(req, sizeof(req),
-             "%s %s HTTP/1.1\r\nHost: 127.0.0.1:%d\r\n%s\r\n",
-             method, path, port, extra_headers);
-    return http_do_request(port, req, strlen(req), resp);
-}
-
 /* SUBSCRIBE to /evt/ContentDir with a callback on sink_port; on success
  * stores the SID and returns the HTTP status. */
 static int subscribe(int port, int sink_port, int timeout_s, char *sid, size_t sid_cap)
@@ -64,7 +54,7 @@ static int subscribe(int port, int sink_port, int timeout_s, char *sid, size_t s
              sink_port, timeout_s);
 
     struct http_response resp;
-    if (gena_request(port, "SUBSCRIBE", "/evt/ContentDir", headers, &resp) != 0)
+    if (http_request(port, "SUBSCRIBE", "/evt/ContentDir", headers, &resp) < 0)
         return -1;
 
     int status = resp.status;
@@ -80,17 +70,7 @@ static int sid_request(int port, const char *method, const char *sid)
     snprintf(headers, sizeof(headers), "SID: %s\r\n", sid);
 
     struct http_response resp;
-    if (gena_request(port, method, "/evt/ContentDir", headers, &resp) != 0)
-        return -1;
-    int status = resp.status;
-    http_response_free(&resp);
-    return status;
-}
-
-static int get_rootdesc_status(int port)
-{
-    struct http_response resp;
-    if (gena_request(port, "GET", "/rootDesc.xml", "Connection: close\r\n", &resp) != 0)
+    if (http_request(port, method, "/evt/ContentDir", headers, &resp) < 0)
         return -1;
     int status = resp.status;
     http_response_free(&resp);
@@ -113,7 +93,7 @@ TEST(subscribe_returns_sid_and_initial_notify_reaches_callback)
              sink_port);
     struct http_response resp;
     char sid[64] = "";
-    if (gena_request(port, "SUBSCRIBE", "/evt/ContentDir", headers, &resp) == 0)
+    if (http_request(port, "SUBSCRIBE", "/evt/ContentDir", headers, &resp) > 0)
     {
         ASSERT_INT_EQ(resp.status, 200);
         ASSERT_INT_EQ(header_value(resp.headers, "SID", sid, sizeof(sid)), 0);
@@ -210,7 +190,7 @@ TEST(invalid_subscribe_requests_are_rejected)
     for (unsigned i = 0; i < sizeof(cases) / sizeof(cases[0]); i++)
     {
         struct http_response resp;
-        if (gena_request(port, "SUBSCRIBE", cases[i].path, cases[i].headers, &resp) != 0)
+        if (http_request(port, "SUBSCRIBE", cases[i].path, cases[i].headers, &resp) < 0)
         {
             tests_fail(__FILE__, __LINE__, "case %u: request failed", i);
             continue;
@@ -263,7 +243,7 @@ TEST(callback_refusing_connections_does_not_affect_the_server)
     ASSERT_INT_EQ(subscribe(port, closed_port, 300, NULL, 0), 200);
 
     for (int i = 0; i < 3; i++)
-        ASSERT_INT_EQ(get_rootdesc_status(port), 200);
+        ASSERT_INT_EQ(http_get_status(port, "/rootDesc.xml"), 200);
 
     ASSERT_TRUE(mdlna_stop(&proc));
 }
@@ -286,7 +266,7 @@ TEST(callback_that_never_answers_does_not_stall_the_server)
     ASSERT_INT_EQ(subscribe(port, sink_port, 300, NULL, 0), 200);
 
     for (int i = 0; i < 3; i++)
-        ASSERT_INT_EQ(get_rootdesc_status(port), 200);
+        ASSERT_INT_EQ(http_get_status(port, "/rootDesc.xml"), 200);
 
     ASSERT_TRUE(mdlna_stop(&proc));
     close(sink);
@@ -309,7 +289,7 @@ TEST(callback_closing_without_answer_is_handled)
     ASSERT_INT_EQ(eventsink_accept(sink, 3000, 0, &notify), 0);
     http_response_free(&notify);
 
-    ASSERT_INT_EQ(get_rootdesc_status(port), 200);
+    ASSERT_INT_EQ(http_get_status(port, "/rootDesc.xml"), 200);
     ASSERT_INT_EQ(sid_request(port, "SUBSCRIBE", sid), 200);
 
     close(sink);
@@ -361,7 +341,7 @@ TEST(subscription_timeout_is_chosen_by_the_server)
              "Callback: <http://127.0.0.1:%d/cb>\r\nNT: upnp:event\r\n"
              "Timeout: Second-infinite\r\n", sink_port);
     struct http_response resp;
-    ASSERT_INT_EQ(gena_request(port, "SUBSCRIBE", "/evt/ContentDir", headers, &resp), 0);
+    ASSERT_TRUE(http_request(port, "SUBSCRIBE", "/evt/ContentDir", headers, &resp) > 0);
     ASSERT_INT_EQ(resp.status, 200);
     char timeout[32] = "";
     ASSERT_INT_EQ(header_value(resp.headers, "Timeout", timeout, sizeof(timeout)), 0);
