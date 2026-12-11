@@ -170,6 +170,27 @@ TEST(timeout_header_parses_seconds)
     ASSERT_INT_EQ(h.req_timeout, 300);
 }
 
+TEST(header_names_are_compared_whole_not_by_prefix)
+{
+    struct upnphttp h = new_h();
+    char nt[] = "upnp:event";
+    char timeout[] = "Second-300";
+    char range[] = "bytes=10-20";
+
+    parse_http_header(&h, "NTX", nt, (int)strlen(nt));
+    parse_http_header(&h, "NTS", nt, (int)strlen(nt));
+    parse_http_header(&h, "TimeoutX", timeout, (int)strlen(timeout));
+    parse_http_header(&h, "RangeX", range, (int)strlen(range));
+
+    ASSERT_TRUE(h.req_nt == NULL);
+    ASSERT_INT_EQ(h.req_timeout, 0);
+    ASSERT_TRUE(!(h.reqflags & FLAG_RANGE));
+
+    parse_http_header(&h, "nt", nt, (int)strlen(nt));
+    ASSERT_TRUE(h.req_nt != NULL);
+    free(h.req_nt);
+}
+
 TEST(soap_action_browse)
 {
     struct upnphttp h = new_h();

@@ -191,7 +191,7 @@ static void parse_http_header(struct upnphttp *h, char *name, char *value, int l
     {
         set_str(&h->req_sid, value);
     }
-    else if (strncasecmp(name, "NT", 2) == 0)
+    else if (strcasecmp(name, "NT") == 0)
     {
         set_str(&h->req_nt, value);
     }
@@ -202,13 +202,13 @@ static void parse_http_header(struct upnphttp *h, char *name, char *value, int l
        by a UPnP Forum working committee. Defined by UPnP vendor.
        Consists of the keyword "Second-" followed (without an
        intervening space) by either an integer or the keyword "infinite". */
-    else if (strncasecmp(name, "Timeout", 7) == 0)
+    else if (strcasecmp(name, "Timeout") == 0)
     {
         if (strncasecmp(value, "Second-", 7) == 0)
             h->req_timeout = atoi(value + 7);
     }
     // Range: bytes=xxx-yyy
-    else if (strncasecmp(name, "Range", 5) == 0)
+    else if (strcasecmp(name, "Range") == 0)
     {
         if (strncasecmp(value, "bytes=", 6) == 0)
         {
