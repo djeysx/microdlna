@@ -795,9 +795,14 @@ static void serve_file(struct upnphttp *h)
         goto error;
     }
 
-    // get size
-    off_t size = lseek(sendfh, 0, SEEK_END);
-    lseek(sendfh, 0, SEEK_SET);
+    // get size from the opened file: the path may have changed since stat()
+    if (fstat(sendfh, &st) != 0 || !S_ISREG(st.st_mode))
+    {
+        PRINT_LOG(E_ERROR, "Not a regular file: %s\n", fullpath);
+        send_http_response(h, HTTP_FORBIDDEN_403);
+        goto error;
+    }
+    off_t size = st.st_size;
 
     // get mime type
     const struct ext_info *mime = get_mime_type(h->path);
