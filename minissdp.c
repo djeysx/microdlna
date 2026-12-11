@@ -289,10 +289,10 @@ void send_ssdp_notifies_once(int s, const char *host)
                              (i > 0 ? "::" : ""),
                              (i > 0 ? known_service_types[i] : ""),
                              (i > 1 ? "1" : ""));
-            if (l >= sizeof(bufr))
+            if (l < 0 || l >= (int)sizeof(bufr))
             {
                 PRINT_LOG(E_ERROR, "SendSSDPNotifies(): truncated output\n");
-                l = sizeof(bufr);
+                continue;
             }
             PRINT_LOG(E_DEBUG, "Sending ssdp:alive [%d]\n", s);
             int n = sendto(s, bufr, l, 0, (struct sockaddr *)&sockname,
