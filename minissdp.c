@@ -200,12 +200,13 @@ static const char *const known_service_types[] = {
     0
 };
 
-static void microsleep(long msecs)
+/* Sleeps for usecs microseconds */
+static void sleep_us(long usecs)
 {
     struct timespec sleep_time;
 
     sleep_time.tv_sec = 0;
-    sleep_time.tv_nsec = msecs * 1000;
+    sleep_time.tv_nsec = usecs * 1000;
     nanosleep(&sleep_time, NULL);
 }
 
@@ -307,7 +308,7 @@ void send_ssdp_notifies_once(int s, const char *host)
 void send_ssdp_notifies(int s, const char *host)
 {
     send_ssdp_notifies_once(s, host);
-    microsleep(200000);
+    sleep_us(200000);
     send_ssdp_notifies_once(s, host);
 }
 
@@ -505,7 +506,7 @@ void process_ssdp_request(int sssdp)
             if (l != st_len)
                 break;
         }
-        microsleep(random() >> 20);
+        sleep_us(random() >> 20);
         send_ssdp_response(sssdp, sendername, i, host);
         return;
     }
