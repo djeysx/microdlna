@@ -183,6 +183,12 @@ TEST(invalid_subscribe_requests_are_rejected)
         { "/evt/ContentDir", "Callback: <http://localhost:80/cb>\r\nNT: upnp:event\r\n", 412 },
         { "/evt/ContentDir", "Callback: <http://0x7f000001:80/cb>\r\nNT: upnp:event\r\n", 412 },
         { "/evt/ContentDir", "Callback: <http://0177.0.0.1:80/cb>\r\nNT: upnp:event\r\n", 412 },
+        /* the port must be in 1-65535, not silently truncated to 16 bits */
+        { "/evt/ContentDir", "Callback: <http://127.0.0.1:99999/cb>\r\nNT: upnp:event\r\n", 412 },
+        { "/evt/ContentDir", "Callback: <http://127.0.0.1:70000/cb>\r\nNT: upnp:event\r\n", 412 },
+        { "/evt/ContentDir", "Callback: <http://127.0.0.1:0/cb>\r\nNT: upnp:event\r\n", 412 },
+        { "/evt/ContentDir", "Callback: <http://127.0.0.1:-1/cb>\r\nNT: upnp:event\r\n", 412 },
+        { "/evt/ContentDir", "Callback: <http://127.0.0.1:abc/cb>\r\nNT: upnp:event\r\n", 412 },
         /* a lone '\n' would let the client inject lines into the NOTIFY */
         { "/evt/ContentDir", "Callback: <http://127.0.0.1:1/x HTTP/1.0\nX-Inject: 1>\r\nNT: upnp:event\r\n", 400 },
     };

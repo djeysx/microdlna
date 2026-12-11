@@ -144,6 +144,30 @@ static int callback_host_addr(const char *callback, struct in_addr *out)
     return inet_pton(AF_INET, buf, out) == 1;
 }
 
+/* Checks the optional port of "http://host[:port][/path]": absent, or made of
+ * digits only with a value in 1-65535. Without this, the value would be
+ * truncated to 16 bits when connecting (":99999" would reach port 34463)
+ * while the Host header of the NOTIFY still shows the text received. */
+static int callback_port_valid(const char *callback)
+{
+    if (strncmp(callback, "http://", 7) != 0)
+        return 0;
+
+    const char *p = callback + 7 + strcspn(callback + 7, "/:");
+    if (*p != ':')
+        return 1;
+
+    long port = 0;
+    int digits = 0;
+    for (p++; *p >= '0' && *p <= '9'; p++)
+    {
+        if (++digits > 5)
+            return 0;
+        port = port * 10 + (*p - '0');
+    }
+    return (*p == '/' || *p == '\0') && port >= 1 && port <= 65535;
+}
+
 /* prototype */
 static void upnp_event_create_notify(struct subscriber *sub);
 
@@ -652,6 +676,7 @@ static int check_event(struct upnphttp *h)
         else if (strncmp(h->req_callback, "http://", 7) != 0 ||
                  strcmp(h->req_nt, "upnp:event") != 0 ||
                  !callback_host_addr(h->req_callback, &callback_addr) ||
+                 !callback_port_valid(h->req_callback) ||
                  callback_addr.s_addr != h->client_addr.s_addr)
         {
             /* Missing or invalid CALLBACK : 412 Precondition Failed.
