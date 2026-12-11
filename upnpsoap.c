@@ -296,32 +296,33 @@ void get_protocol_info(struct upnphttp *h)
     chunk_print_end(h->st);
 }
 
-void get_sort_capabilities(struct upnphttp *h)
+/* Sends a fixed SOAP response made of the action's response element */
+static void send_soap_response(struct upnphttp *h, const char *response_open,
+                               const char *body, const char *response_close)
 {
     send_http_headers(h, 200, "OK");
 
-    CHUNK_PRINT_ALL(h->st,
-                    beforebody,
-                    "<u:GetSortCapabilitiesResponse "
-                    "xmlns:u=\"urn:schemas-upnp-org:service:ContentDirectory:1\">"
-                    "<SortCaps>dc:title,</SortCaps>"
-                    "</u:GetSortCapabilitiesResponse>", afterbody);
+    CHUNK_PRINT_ALL(h->st, beforebody, response_open, body, response_close, afterbody);
 
     chunk_print_end(h->st);
 }
 
+void get_sort_capabilities(struct upnphttp *h)
+{
+    send_soap_response(h,
+                       "<u:GetSortCapabilitiesResponse "
+                       "xmlns:u=\"urn:schemas-upnp-org:service:ContentDirectory:1\">",
+                       "<SortCaps>dc:title,</SortCaps>",
+                       "</u:GetSortCapabilitiesResponse>");
+}
+
 void get_search_capabilities(struct upnphttp *h)
 {
-    send_http_headers(h, 200, "OK");
-
-    CHUNK_PRINT_ALL(h->st,
-                    beforebody,
-                    "<u:GetSearchCapabilitiesResponse "
-                    "xmlns:u=\"urn:schemas-upnp-org:service:ContentDirectory:1\">"
-                    "<SearchCaps>@id, @parentID, @refID </SearchCaps>"
-                    "</u:GetSearchCapabilitiesResponse>", afterbody);
-
-    chunk_print_end(h->st);
+    send_soap_response(h,
+                       "<u:GetSearchCapabilitiesResponse "
+                       "xmlns:u=\"urn:schemas-upnp-org:service:ContentDirectory:1\">",
+                       "<SearchCaps>@id, @parentID, @refID </SearchCaps>",
+                       "</u:GetSearchCapabilitiesResponse>");
 }
 
 static void print_xml_directory_listing(struct upnphttp *h,
@@ -400,17 +401,13 @@ static void print_xml_directory_listing(struct upnphttp *h,
                             url_escaped_dirpath,
                             "/", url_escaped_filename, "&lt;/res&gt;&lt;/item&gt;");
 
-            if (url_escaped_filename != entries[i]->name)
-                free((void *)url_escaped_filename);
+            free_if_escaped(url_escaped_filename, entries[i]->name);
         }
-        if (xml_escaped_filename != entries[i]->name)
-            free((void *)xml_escaped_filename);
+        free_if_escaped(xml_escaped_filename, entries[i]->name);
     }
 
-    if (url_escaped_dirpath != h->remote_dirpath)
-        free((void *)url_escaped_dirpath);
-    if (xml_escaped_dirpath != h->remote_dirpath)
-        free((void *)xml_escaped_dirpath);
+    free_if_escaped(url_escaped_dirpath, h->remote_dirpath);
+    free_if_escaped(xml_escaped_dirpath, h->remote_dirpath);
 
     chunk_printf(h->st, "&lt;/DIDL-Lite&gt;</Result>\n"
                  "<NumberReturned>%u</NumberReturned>\n"

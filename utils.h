@@ -18,6 +18,7 @@
  * along with MicroDLNA. If not, see <http://www.gnu.org/licenses/>.
  */
 
+#include <stdlib.h>
 #include <string.h>
 #include <netinet/in.h>
 
@@ -32,6 +33,20 @@ static inline void strxcpy(char *dst, const char *src, size_t size)
 const char *url_escape(const char *input);
 
 void url_unescape(char *input);
+
+/* Frees the string returned by url_escape()/xml_escape_double() when it is a
+ * new allocation (escaped differs from the original pointer). */
+static inline void free_if_escaped(const char *escaped, const char *original)
+{
+    if (escaped != original)
+        free((void *)escaped);
+}
+
+/* Size of the buffer needed by format_http_date() */
+#define HTTP_DATE_SIZE 30
+
+/* Writes the current time as an HTTP date (RFC 1123, GMT) into buf */
+void format_http_date(char buf[HTTP_DATE_SIZE]);
 
 int sanitise_path(char *path);
 

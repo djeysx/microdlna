@@ -55,6 +55,7 @@
  */
 #include <arpa/inet.h>
 #include <errno.h>
+#include <limits.h>
 #include <getopt.h>
 #include <netinet/in.h>
 #include <netinet/tcp.h>
@@ -293,6 +294,13 @@ static void help(const char *arg0)
 }
 
 // this function can receive args from the command line and the
+/* Parses an integer option into *out; returns 0 if it is outside [min, max] */
+static int parse_int_option(const char *arg_value, int *out, int min, int max)
+{
+    *out = atoi(arg_value);
+    return *out >= min && *out <= max;
+}
+
 // config file
 static void process_option(int c, const char *arg_value, const char *arg_name,
                            const char *arg0)
@@ -304,14 +312,12 @@ static void process_option(int c, const char *arg_value, const char *arg_name,
         break;
 
     case 'p':                  // --port
-        listening_port = atoi(arg_value);
-        if (listening_port < 1 || listening_port > 65535)
+        if (!parse_int_option(arg_value, &listening_port, 1, 65535))
             EXIT_ERROR("Invalid port %s.\n", arg_value);
         break;
 
     case 't':                  // --notify_interval
-        notify_interval = atoi(arg_value);
-        if (notify_interval < 1)
+        if (!parse_int_option(arg_value, &notify_interval, 1, INT_MAX))
             EXIT_ERROR("Invalid notify interval %s.\n", arg_value);
         break;
 
@@ -360,20 +366,17 @@ static void process_option(int c, const char *arg_value, const char *arg_name,
     break;
 
     case 'c':                  // --max_connections
-        max_connections = atoi(arg_value);
-        if (max_connections < 1)
+        if (!parse_int_option(arg_value, &max_connections, 1, INT_MAX))
             EXIT_ERROR("Invalid max connections '%s'.\n", arg_value);
         break;
 
     case OPT_MAX_CONNECTIONS_PER_IP:   // --max_connections_per_ip
-        max_connections_per_ip = atoi(arg_value);
-        if (max_connections_per_ip < 1)
+        if (!parse_int_option(arg_value, &max_connections_per_ip, 1, INT_MAX))
             EXIT_ERROR("Invalid max connections per ip '%s'.\n", arg_value);
         break;
 
     case OPT_TRANSFER_TIMEOUT: // --transfer_timeout
-        transfer_timeout = atoi(arg_value);
-        if (transfer_timeout < 0)
+        if (!parse_int_option(arg_value, &transfer_timeout, 0, INT_MAX))
             EXIT_ERROR("Invalid transfer timeout '%s'.\n", arg_value);
         break;
 

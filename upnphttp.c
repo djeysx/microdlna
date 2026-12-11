@@ -134,6 +134,13 @@ static void delete_upnphttp_struct(struct upnphttp *h)
 }
 
 
+/* Replaces *dst with a copy of value */
+static void set_str(char **dst, const char *value)
+{
+    free(*dst);
+    *dst = safe_strdup(value);
+}
+
 /* parse HttpHeaders of the REQUEST */
 static void parse_http_header(struct upnphttp *h, char *name, char *value, int len)
 {
@@ -178,18 +185,15 @@ static void parse_http_header(struct upnphttp *h, char *name, char *value, int l
             value[len - 1] = '\0';
             value++;
         }
-        free(h->req_callback);
-        h->req_callback = safe_strdup(value);
+        set_str(&h->req_callback, value);
     }
     else if (strcasecmp(name, "SID") == 0)
     {
-        free(h->req_sid);
-        h->req_sid = safe_strdup(value);
+        set_str(&h->req_sid, value);
     }
     else if (strncasecmp(name, "NT", 2) == 0)
     {
-        free(h->req_nt);
-        h->req_nt = safe_strdup(value);
+        set_str(&h->req_nt, value);
     }
     /* Timeout: Seconds-nnnn */
     /* TIMEOUT
@@ -636,10 +640,8 @@ void send_http_headers(struct upnphttp *h, int respcode, const char *respmsg)
     if (h->respflags & FLAG_SID)
         stream_printf(h->st, "SID: %s\r\n", h->req_sid);
 
-    char date[30];
-    struct tm buf;
-    time_t curtime = time(NULL);
-    strftime(date, 30, "%a, %d %b %Y %H:%M:%S GMT", gmtime_r(&curtime, &buf));
+    char date[HTTP_DATE_SIZE];
+    format_http_date(date);
     stream_printf(h->st, "Date: %s\r\n", date);
     stream_printf(h->st, "EXT:\r\n");
     stream_printf(h->st, "\r\n");
@@ -649,11 +651,8 @@ void send_http_headers(struct upnphttp *h, int respcode, const char *respmsg)
 static void start_send_http_headers(struct upnphttp *h, int respcode, const char *tmode,
                                     const struct ext_info *mime)
 {
-    char date[30];
-    struct tm buf;
-    time_t now = time(NULL);
-
-    strftime(date, sizeof(date), "%a, %d %b %Y %H:%M:%S GMT", gmtime_r(&now, &buf));
+    char date[HTTP_DATE_SIZE];
+    format_http_date(date);
 
     stream_printf(h->st, "HTTP/1.1 %d OK\r\n"
                   "Connection: close\r\n"
@@ -899,8 +898,7 @@ static void serve_file(struct upnphttp *h)
                               h->iface_ip, listening_port,
                               escaped_rel_path);
 
-                if (escaped_rel_path != srt_file_path)
-                    free((void *)escaped_rel_path);
+                free_if_escaped(escaped_rel_path, srt_file_path);
             }
 
             free(srt_file_path);

@@ -147,15 +147,13 @@ int open_ssdp_notify_socket(struct lan_addr_s *iface, int sssdp)
         < 0)
     {
         PRINT_LOG(E_ERROR, "setsockopt(udp_notify, IP_MULTICAST_LOOP): %d\n", errno);
-        close(s);
-        return -1;
+        goto fail;
     }
 
     if (setsockopt(s, IPPROTO_IP, IP_MULTICAST_IF, (char *)&mc_if, sizeof(mc_if)) < 0)
     {
         PRINT_LOG(E_ERROR, "setsockopt(udp_notify, IP_MULTICAST_IF): %d\n", errno);
-        close(s);
-        return -1;
+        goto fail;
     }
 
     uint8_t ttl = 4;
@@ -165,8 +163,7 @@ int open_ssdp_notify_socket(struct lan_addr_s *iface, int sssdp)
     if (setsockopt(s, SOL_SOCKET, SO_BROADCAST, &bcast, sizeof(bcast)) < 0)
     {
         PRINT_LOG(E_ERROR, "setsockopt(udp_notify, SO_BROADCAST): %d\n", errno);
-        close(s);
-        return -1;
+        goto fail;
     }
 
     struct sockaddr_in sockname;
@@ -177,8 +174,7 @@ int open_ssdp_notify_socket(struct lan_addr_s *iface, int sssdp)
     if (bind(s, (struct sockaddr *)&sockname, sizeof(struct sockaddr_in)) < 0)
     {
         PRINT_LOG(E_ERROR, "bind(udp_notify): %d\n", errno);
-        close(s);
-        return -1;
+        goto fail;
     }
 
     if (add_multicast_membership(sssdp, iface->ifindex) < 0)
@@ -188,6 +184,10 @@ int open_ssdp_notify_socket(struct lan_addr_s *iface, int sssdp)
     }
 
     return s;
+
+fail:
+    close(s);
+    return -1;
 }
 
 static const char *const known_service_types[] = {
@@ -215,9 +215,7 @@ static void send_ssdp_response(int s, struct sockaddr_in sockname, int st_no,
                                const char *host)
 {
     char buf[400];
-    char tmstr[30];
-    time_t tm = time(NULL);
-    struct tm tbuf;
+    char tmstr[HTTP_DATE_SIZE];
 
     /*
      * follow guideline from document "UPnP Device Architecture 1.0"
@@ -226,7 +224,7 @@ static void send_ssdp_response(int s, struct sockaddr_in sockname, int st_no,
      * SERVER: OS/ver UPnP/1.0 microdlna/1.0
      * - check what to put in the 'Cache-Control' header
      * */
-    strftime(tmstr, sizeof(tmstr), "%a, %d %b %Y %H:%M:%S GMT", gmtime_r(&tm, &tbuf));
+    format_http_date(tmstr);
     int l = snprintf(buf, sizeof(buf), "HTTP/1.1 200 OK\r\n"
                      "CACHE-CONTROL: max-age=%u\r\n"
                      "DATE: %s\r\n"

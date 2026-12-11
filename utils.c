@@ -21,6 +21,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 #include <unistd.h>
 #include <arpa/inet.h>
 #include <sys/socket.h>
@@ -328,4 +329,12 @@ char *safe_strdup(const char *s)
 
     memcpy(ptr, s, size);
     return ptr;
+}
+
+void format_http_date(char buf[HTTP_DATE_SIZE])
+{
+    struct tm tbuf;
+    time_t now = time(NULL);
+
+    strftime(buf, HTTP_DATE_SIZE, "%a, %d %b %Y %H:%M:%S GMT", gmtime_r(&now, &tbuf));
 }
