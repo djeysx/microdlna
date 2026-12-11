@@ -408,14 +408,17 @@ static void upnp_event_prepare(struct upnp_event_notify *obj)
     int nfd = dup(obj->s);
     if (nfd == -1)
     {
-        perror("dup failed");
+        PRINT_LOG(E_ERROR, "dup failed: %s\n", strerror(errno));
+        obj->state = EError;
         return;
     }
 
     struct stream *fh = sdopen(nfd);
     if (!fh)
     {
-        PRINT_LOG(E_DEBUG, "Failed to reopen filehandle\n");
+        PRINT_LOG(E_ERROR, "Failed to reopen filehandle\n");
+        close(nfd);
+        obj->state = EError;
         return;
     }
 
