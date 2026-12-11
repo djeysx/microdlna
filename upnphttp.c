@@ -216,7 +216,7 @@ static void parse_http_header(struct upnphttp *h, char *name, char *value, int l
 
             h->reqflags |= FLAG_RANGE;
             h->req_range_start = strtoll(value, &value, 10);
-            h->req_range_end = *value != '\0' ? atoll(value + 1) : 0;
+            h->req_range_end = *value == '-' ? atoll(value + 1) : 0;
 
             PRINT_LOG(E_DEBUG, "Range Start-End: %lld - %lld\n",
                       (long long)h->req_range_start,

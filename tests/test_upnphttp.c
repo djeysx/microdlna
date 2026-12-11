@@ -139,6 +139,18 @@ TEST(range_header_open_ended)
     ASSERT_INT_EQ(h.req_range_end, 0);
 }
 
+TEST(range_header_without_a_dash_has_no_end)
+{
+    struct upnphttp h = new_h();
+    char value[] = "bytes=10x20";
+
+    parse_http_header(&h, "Range", value, (int)strlen(value));
+
+    ASSERT_TRUE(h.reqflags & FLAG_RANGE);
+    ASSERT_INT_EQ(h.req_range_start, 10);
+    ASSERT_INT_EQ(h.req_range_end, 0);
+}
+
 TEST(range_header_suffix_form_is_a_negative_start)
 {
     struct upnphttp h = new_h();
