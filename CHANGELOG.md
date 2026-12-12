@@ -31,6 +31,13 @@ Changes made in this fork of
 - A subscription lasts 300 seconds unless the client asks for 1 to 1800
   seconds; "infinite" or a longer duration gives 300. At most 32 subscribers
   are kept.
+- A `SUBSCRIBE` whose `Callback` has a port that is not a number from 1 to
+  65535 is refused with `412`. The port used to be truncated to 16 bits
+  (`:99999` reached port 34463) while the `NOTIFY` showed the text received.
+- The `NT`, `Timeout` and `Range` headers are matched on their whole name:
+  `NTS`, `TimeoutX` or `RangeX` no longer count as one of them.
+- In a `Range` header, the end is read only after a dash: `bytes=10x20` is no
+  longer read as `10-20`.
 - Subscription identifiers are random (version 4 UUIDs) instead of the server's
   UUID with a predictable suffix.
 - Hidden files and folders (names starting with `.` or `$`) are no longer
@@ -100,6 +107,12 @@ Changes made in this fork of
   which could close a descriptor just reused by another connection.
 - `--version` named the program `minidlna`.
 - Wrong program name, log levels and `--verbose` description in the manual page.
+- When no file descriptor was left, an event notification stayed in the
+  connecting state: the server looped at 100 % CPU, the notification was never
+  dropped and a descriptor could leak.
+- A truncated or failed SSDP `NOTIFY` was sent anyway instead of being skipped.
+- The size of a served file is read from the open file instead of from two
+  unchecked `lseek` calls.
 
 ## 1.1
 
