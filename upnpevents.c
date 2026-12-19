@@ -110,12 +110,16 @@ struct upnp_event_notify
       EFinished,
       EError } state;
     struct subscriber *sub;
+    time_t created;
     int tosend;
     int sent;
     const char *path;
     char addrstr[16];
     char portstr[8];
 };
+
+/* Seconds after which an unfinished event notification is dropped. */
+#define NOTIFY_TIMEOUT 30
 
 /* Most subscribers kept at once: each one costs memory and an outgoing
  * connection for every event. */
@@ -328,6 +332,7 @@ static void upnp_event_create_notify(struct subscriber *sub)
 
     obj->sub = sub;
     obj->state = ECreated;
+    obj->created = time(NULL);
     obj->s = socket(PF_INET, SOCK_STREAM, 0);
     if (obj->s < 0)
     {
@@ -587,9 +592,16 @@ void upnpevents_processfds(fd_set *readset, fd_set *writeset)
         }
     }
 
+    time_t now = time(NULL);
+
     for (struct upnp_event_notify ** cur = &notifylist; *cur != NULL;)
     {
         obj = *cur;
+
+        /* a peer that never answers must not hold its socket forever */
+        if (obj->state != EError && obj->state != EFinished &&
+            now - obj->created > NOTIFY_TIMEOUT)
+            obj->state = EError;
 
         if (obj->state == EError || obj->state == EFinished)
         {

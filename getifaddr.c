@@ -253,6 +253,10 @@ void reload_ifaces(int reload, int sssdp)
     int wait = 15;
     for (;;)
     {
+        if (reload)
+            for (int k = 0; k < n_lan_addr; k++)
+                if (lan_addr[k].snotify >= 0)
+                    close(lan_addr[k].snotify);
         n_lan_addr = 0;
         struct ifaddrs *ifap;
         if (getifaddrs(&ifap) != 0)

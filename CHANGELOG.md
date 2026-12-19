@@ -3,6 +3,18 @@
 Changes made in this fork of
 [microdlna](https://github.com/mjfwalsh/microdlna).
 
+## 1.2.1 (unreleased)
+
+### Fixed
+
+- Event notifications (`SUBSCRIBE`) to a client that never answers kept their
+  socket and memory forever; they are now dropped after 30 seconds.
+- Each `SIGHUP` leaked one SSDP notification socket per interface; they are now
+  closed before being reopened.
+- The pidfile path was leaked when made absolute, and the pidfile stayed open
+  in the daemon process.
+- A second `--log-file` left the first log file open.
+
 ## 1.2.0
 
 ### Added

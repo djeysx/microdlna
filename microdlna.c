@@ -341,6 +341,8 @@ static void process_option(int c, const char *arg_value, const char *arg_name,
         break;
 
     case 'L':                  // --log_file
+        if (log_fd >= 0)
+            close(log_fd);
         log_fd = open(arg_value, O_WRONLY | O_APPEND | O_CREAT, 0640);
         if (log_fd < 0)
             EXIT_ERROR("Failed to open logfile '%s': %d\n", arg_value, errno);
@@ -614,7 +616,12 @@ static void init(int argc, char *const *argv)
             EXIT_ERROR("Unable to change pidfile %s ownership: %d\n", pidfilename, errno);
 
         // we need an absolute path since we will change directories later
-        pidfilename = realpath(pidfilename, NULL);
+        char *abs_pidfile = realpath(pidfilename, NULL);
+        if (abs_pidfile)
+        {
+            free(pidfilename);
+            pidfilename = abs_pidfile;
+        }
     }
 
     // fork
@@ -646,6 +653,10 @@ static void init(int argc, char *const *argv)
         if (setsid() < 0)
             EXIT_ERROR("setsid failed: %d\n", errno);
     }
+
+    /* only the parent writes the pidfile: do not keep it open */
+    if (pid_fh)
+        fclose(pid_fh);
 
     // init threads
     init_threads();
