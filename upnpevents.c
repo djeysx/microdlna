@@ -581,12 +581,12 @@ void upnpevents_processfds(fd_set *readset, fd_set *writeset)
 
     for (obj = notifylist; obj != NULL; obj = obj->next)
     {
-        PRINT_LOG(E_DEBUG, "upnpevents_processfds: %p %d %d %d %d\n",
-                  obj, obj->state, obj->s,
-                  FD_ISSET(obj->s, readset), FD_ISSET(obj->s, writeset));
-
         if (obj->s >= 0)
         {
+            PRINT_LOG(E_DEBUG, "upnpevents_processfds: %p %d %d %d %d\n",
+                      obj, obj->state, obj->s,
+                      FD_ISSET(obj->s, readset), FD_ISSET(obj->s, writeset));
+
             if (FD_ISSET(obj->s, readset) || FD_ISSET(obj->s, writeset))
                 upnp_event_process_notify(obj);
         }

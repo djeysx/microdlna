@@ -45,4 +45,4 @@ struct ext_info
 
 const char *mime_type_to_text(enum MimeType main_type);
 
-struct ext_info *get_mime_type(const char *filename);
+const struct ext_info *get_mime_type(const char *filename);

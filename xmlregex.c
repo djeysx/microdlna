@@ -147,7 +147,7 @@ static void process_name_value_pair(struct upnphttp *h, const char *name,
         if (indx > 0)
             h->starting_index = indx;
     }
-    if (strcmp(name, "RequestedCount") == 0)
+    else if (strcmp(name, "RequestedCount") == 0)
     {
         h->requested_count = atoi(value);
     }

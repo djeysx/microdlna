@@ -14,6 +14,13 @@ Changes made in this fork of
 - The pidfile path was leaked when made absolute, and the pidfile stayed open
   in the daemon process.
 - A second `--log-file` left the first log file open.
+- A chunked response line longer than the 1 KiB chunk buffer announced more
+  bytes than it sent.
+
+### Changed
+
+- Browsing no longer calls `stat` on regular files whose extension is not a
+  known media type.
 
 ## 1.2.0
 

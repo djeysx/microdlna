@@ -73,34 +73,42 @@ void chunk_printf(struct stream *s, const char *fmt, ...)
     if (bytes_written <= 0)
         return;
 
+    // vsnprintf returns the length it wanted: the buffer holds one less than
+    // BUFFER_SIZE, the chunk size must match what is really sent
+    if (bytes_written >= BUFFER_SIZE)
+        bytes_written = BUFFER_SIZE - 1;
+
     fprintf(s->fh, "%X\r\n%s\r\n", bytes_written, s->buf);
+}
+
+// appends len bytes of text to the current chunk
+static void chunk_append(struct stream *s, const char *text, size_t len)
+{
+    while (len > 0)
+    {
+        if (s->pos == BUFFER_SIZE)
+            stream_clear(s);
+
+        size_t n = BUFFER_SIZE - s->pos;
+        if (n > len)
+            n = len;
+
+        memcpy(s->buf + s->pos, text, n);
+        s->pos += (int)n;
+        text += n;
+        len -= n;
+    }
 }
 
 void chunk_print(struct stream *s, const char *text)
 {
-    while (*text != '\0')
-    {
-        if (s->pos == BUFFER_SIZE)
-            stream_clear(s);
-
-        s->buf[s->pos] = *text;
-        s->pos++;
-        text++;
-    }
+    chunk_append(s, text, strlen(text));
 }
 
 void chunk_print_len(struct stream *s, const char *text, int len)
 {
-    while (*text != '\0' && len > 0)
-    {
-        if (s->pos == BUFFER_SIZE)
-            stream_clear(s);
-
-        s->buf[s->pos] = *text;
-        s->pos++;
-        text++;
-        len--;
-    }
+    if (len > 0)
+        chunk_append(s, text, strnlen(text, (size_t)len));
 }
 
 void _chunk_print_all(struct stream *s, const char *first, ...)

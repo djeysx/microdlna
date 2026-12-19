@@ -667,50 +667,38 @@ static void start_send_http_headers(struct upnphttp *h, int respcode, const char
 
 static void send_resp_icon(struct upnphttp *h)
 {
-    struct ext_info mime = { .type = M_IMAGE };
-    const char *data;
-    int size;
+    static const struct
+    {
+        const char *name;
+        const unsigned char *data;
+        size_t size;
+        const char *sub_type;
+    } icons[] = {
+        { "sm.png", png_sm, sizeof(png_sm), "png" },
+        { "lrg.png", png_lrg, sizeof(png_lrg), "png" },
+        { "sm.jpg", jpeg_sm, sizeof(jpeg_sm), "jpeg" },
+        { "lrg.jpg", jpeg_lrg, sizeof(jpeg_lrg), "jpeg" },
+    };
 
-    if (strcmp(h->path, "sm.png") == 0)
+    for (size_t i = 0; i < sizeof(icons) / sizeof(icons[0]); i++)
     {
-        PRINT_LOG(E_DEBUG, "Sending small PNG icon\n");
-        data = (char *)png_sm;
-        size = sizeof(png_sm);
-        mime.sub_type = "png";
-    }
-    else if (strcmp(h->path, "lrg.png") == 0)
-    {
-        PRINT_LOG(E_DEBUG, "Sending large PNG icon\n");
-        data = (char *)png_lrg;
-        size = sizeof(png_lrg);
-        mime.sub_type = "png";
-    }
-    else if (strcmp(h->path, "sm.jpg") == 0)
-    {
-        PRINT_LOG(E_DEBUG, "Sending small JPEG icon\n");
-        data = (char *)jpeg_sm;
-        size = sizeof(jpeg_sm);
-        mime.sub_type = "jpeg";
-    }
-    else if (strcmp(h->path, "lrg.jpg") == 0)
-    {
-        PRINT_LOG(E_DEBUG, "Sending large JPEG icon\n");
-        data = (char *)jpeg_lrg;
-        size = sizeof(jpeg_lrg);
-        mime.sub_type = "jpeg";
-    }
-    else
-    {
-        PRINT_LOG(E_DEBUG, "Invalid icon request: %s\n", h->path);
-        send_http_response(h, HTTP_PAGE_NOT_FOUND_404);
+        if (strcmp(h->path, icons[i].name) != 0)
+            continue;
+
+        PRINT_LOG(E_DEBUG, "Sending icon %s\n", icons[i].name);
+
+        struct ext_info mime = { .type = M_IMAGE, .sub_type = icons[i].sub_type };
+
+        start_send_http_headers(h, 200, "Interactive", &mime);
+        stream_printf(h->st, "Content-Length: %zu\r\n\r\n", icons[i].size);
+
+        if (h->req_command != EHead)
+            stream_write(icons[i].data, icons[i].size, h->st);
         return;
     }
 
-    start_send_http_headers(h, 200, "Interactive", &mime);
-    stream_printf(h->st, "Content-Length: %d\r\n\r\n", size);
-
-    if (h->req_command != EHead)
-        stream_write(data, size, h->st);
+    PRINT_LOG(E_DEBUG, "Invalid icon request: %s\n", h->path);
+    send_http_response(h, HTTP_PAGE_NOT_FOUND_404);
 }
 
 static char *get_srt_path(const char *file_path)

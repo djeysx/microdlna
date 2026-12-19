@@ -99,7 +99,8 @@ char friendly_name[FRIENDLYNAME_MAX_LEN] = { '\0' };
 char uuidvalue[UUID_LEN] = { '\0' };
 
 // var local to this file
-static uid_t uid = (uid_t)-1;
+#define NO_UID ((uid_t)-1)
+static uid_t uid = NO_UID;
 static volatile sig_atomic_t quitting = 0;
 static volatile sig_atomic_t reload_requested = 0;
 static volatile sig_atomic_t received_signal = 0;
@@ -293,7 +294,6 @@ static void help(const char *arg0)
     printf("        Friendly name, now: %s\n", friendly_name);
 }
 
-// this function can receive args from the command line and the
 /* Parses an integer option into *out; returns 0 if it is outside [min, max] */
 static int parse_int_option(const char *arg_value, int *out, int min, int max)
 {
@@ -301,7 +301,7 @@ static int parse_int_option(const char *arg_value, int *out, int min, int max)
     return *out >= min && *out <= max;
 }
 
-// config file
+// this function can receive args from the command line and the config file
 static void process_option(int c, const char *arg_value, const char *arg_name,
                            const char *arg0)
 {
@@ -612,7 +612,7 @@ static void init(int argc, char *const *argv)
         if (!pid_fh)
             EXIT_ERROR("Failed to open pidfile '%s': %d\n", pidfilename, errno);
 
-        if (uid != -1 && fchown(fileno(pid_fh), uid, -1) != 0)
+        if (uid != NO_UID && fchown(fileno(pid_fh), uid, -1) != 0)
             EXIT_ERROR("Unable to change pidfile %s ownership: %d\n", pidfilename, errno);
 
         // we need an absolute path since we will change directories later
@@ -667,7 +667,7 @@ static void init(int argc, char *const *argv)
     // lower user permissions: as root, the groups go first (once the uid is
     // lowered it is too late), otherwise the process would keep gid 0 and the
     // supplementary groups of root. Not root: only setuid(), as before.
-    if (uid != -1 && geteuid() == 0)
+    if (uid != NO_UID && geteuid() == 0)
     {
         const struct passwd *pw = getpwuid(uid);
         if (pw)
@@ -682,7 +682,7 @@ static void init(int argc, char *const *argv)
                 EXIT_ERROR("Failed to switch to gid '%d'. [%d] EXITING.\n", uid, errno);
         }
     }
-    if (uid != -1 && setuid(uid) == -1)
+    if (uid != NO_UID && setuid(uid) == -1)
         EXIT_ERROR("Failed to switch to uid '%d'. [%d] EXITING.\n", uid, errno);
 
     // redirect all further output to the log
@@ -795,7 +795,7 @@ int main(int argc, char *const *argv)
         if (quitting)
         {
             PRINT_LOG(E_DEBUG, "received signal %d, good-bye\n", (int)received_signal);
-            goto shutdown;
+            break;
         }
         if (reload_requested)
         {
@@ -862,8 +862,6 @@ int main(int argc, char *const *argv)
         }
     }
 
-shutdown:
-    ;
     /* serve_file() threads read media_dir and the interface table: only
      * free them once no transfer is running (a stalled client must not
      * delay the exit for long, though) */

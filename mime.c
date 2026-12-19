@@ -212,9 +212,6 @@ static const struct ext_info types[] = {
     { "xwd", M_IMAGE, "x-xwindowdump" }
 };
 
-static const int item_size = sizeof(struct ext_info);
-static const int item_count = sizeof(types) / sizeof(struct ext_info);
-
 static int cmp(const void *aa, const void *bb)
 {
     const char *a = (const char *)aa;
@@ -236,14 +233,16 @@ static void lowercase(const char *p, char *transformed)
     *transformed = '\0';
 }
 
-static struct ext_info *get_mime_type_from_ext(const char *old_ext)
+static const int item_count = sizeof(types) / sizeof(types[0]);
+
+static const struct ext_info *get_mime_type_from_ext(const char *old_ext)
 {
     char ext[6];
 
     lowercase(old_ext, &ext[0]);
 
     // search
-    return bsearch(ext, types, item_count, item_size, cmp);
+    return bsearch(ext, types, item_count, sizeof(types[0]), cmp);
 }
 
 const char *mime_type_to_text(enum MimeType main_type)
@@ -268,7 +267,7 @@ const char *mime_type_to_text(enum MimeType main_type)
 }
 
 
-struct ext_info *get_mime_type(const char *filename)
+const struct ext_info *get_mime_type(const char *filename)
 {
     int len = strlen(filename);
     int end = len > 6 ? len - 6 : 0;

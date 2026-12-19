@@ -118,6 +118,10 @@ content_entry **get_directory_listing(struct upnphttp *h, unsigned int *file_cou
         if (is_hidden_name(de->d_name))
             continue;
 
+        // a regular file without a known extension is never listed: no stat
+        if (de->d_type == DT_REG && !get_mime_type(de->d_name))
+            continue;
+
         struct stat st;
         if (fstatat(fd, de->d_name, &st, 0) != 0)
             continue;
@@ -159,7 +163,7 @@ content_entry **get_directory_listing(struct upnphttp *h, unsigned int *file_cou
         (*file_count)++;
         if (*file_count >= allocated_entries)
         {
-            allocated_entries += 128;
+            allocated_entries *= 2;
             safe_realloc((void **)&entries, allocated_entries * sizeof(content_entry *));
         }
     }
