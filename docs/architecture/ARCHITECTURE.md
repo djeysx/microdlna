@@ -71,7 +71,7 @@ microdlna/
     ├── microdlna.pod  # Man page source
     └── docs/
         ├── CONFIGURATION.md, INSTALLATION.md, TROUBLESHOOTING.md, Icons.md
-        ├── architecture/  # ARCHITECTURE.md, SPEC_FONCTIONNELLE.md, ECHANGES_RESEAU.md
+        ├── architecture/  # ARCHITECTURE.md, FUNCTIONAL_SPEC.md, NETWORK_EXCHANGES.md
         └── tests/         # UNIT_TESTS.md, FUNCTIONAL_TESTS.md
 ```
 
