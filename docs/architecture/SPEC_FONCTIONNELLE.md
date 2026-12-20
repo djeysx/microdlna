@@ -1,129 +1,129 @@
-# Spécification fonctionnelle — MicroDLNA
+# Functional Specification — MicroDLNA
 
-**Version :** 1.0  
-**Projet :** MicroDLNA (fork de minidlna)  
-**Date :** 2025
-
----
-
-## 1. Objet du document
-
-Ce document décrit les fonctionnalités du serveur **MicroDLNA** : objectifs, utilisateurs, cas d’usage et limites fonctionnelles.
+**Version:** 1.0  
+**Project:** MicroDLNA (fork of minidlna)  
+**Date:** 2025
 
 ---
 
-## 2. Contexte et objectifs
+## 1. Purpose of this document
 
-### 2.1 Contexte
-
-MicroDLNA est un **serveur DLNA/UPnP-AV** léger et **sans état** (stateless), dérivé de minidlna et du projet microdlna (SourceForge). Il vise un usage sur équipements à ressources limitées (NAS, box, Raspberry Pi, etc.).
-
-### 2.2 Objectifs
-
-- **Servir des médias** (audio, vidéo, images) depuis un répertoire local vers des **renderers** DLNA (téléviseurs, lecteurs réseau, applications mobiles).
-- **Faible empreinte mémoire** : pas de base de données, pas d’indexation au démarrage.
-- **Indépendance** : pas de dépendances externes (bibliothèques optionnelles).
-- **Robustesse au démarrage** : le répertoire média peut ne pas exister au lancement ; le serveur démarre quand même.
-
-### 2.3 Non-objectifs (hors périmètre)
-
-- Pas de **base de données** ni de **recherche** (Search).
-- Pas de **tri** côté serveur (GetSortCapabilities renvoie une liste vide).
-- Pas de **miniatures** (thumbnails) ni **conversion de formats**.
-- Pas de **multi-répertoires** : un seul `media_dir` par instance.
+This document describes the features of the **MicroDLNA** server: objectives, users, use cases and functional limits.
 
 ---
 
-## 3. Utilisateurs et acteurs
+## 2. Context and objectives
 
-| Acteur | Description |
-|--------|-------------|
-| **Administrateur** | Installe et configure le serveur (fichier de config, options en ligne de commande). |
-| **Client DLNA / Renderer** | Télévision, lecteur réseau, application mobile qui découvrent le serveur via SSDP et parcourent / lisent les médias. |
+### 2.1 Context
 
----
+MicroDLNA is a lightweight, **stateless** **DLNA/UPnP-AV** server, derived from minidlna and from the microdlna project (SourceForge). It targets use on resource-constrained devices (NAS, set-top boxes, Raspberry Pi, etc.).
 
-## 4. Fonctionnalités principales
+### 2.2 Objectives
 
-### 4.1 Découverte UPnP (SSDP)
+- **Serve media** (audio, video, images) from a local directory to DLNA **renderers** (TVs, network players, mobile apps).
+- **Small memory footprint**: no database, no indexing at startup.
+- **Independence**: no external dependencies (optional libraries).
+- **Startup robustness**: the media directory may not exist at launch; the server starts anyway.
 
-- **Annonces périodiques** : le serveur envoie des NOTIFY SSDP sur le multicast `239.255.255.250:1900` à intervalle configurable (`notify_interval`, défaut 895 s).
-- **Réponse aux M-SEARCH** : les requêtes SSDP des clients sont traitées (recherche de dispositifs et de services).
-- **Bye-bye** : à l’arrêt, envoi de messages SSDP « bye » pour retirer le serveur de la liste des dispositifs visibles.
+### 2.3 Non-objectives (out of scope)
 
-### 4.2 Description du dispositif et des services (UPnP)
-
-Le serveur expose les documents XML requis pour un Media Server DLNA :
-
-- **Root Device** : `/rootDesc.xml`
-- **Content Directory** : `/ContentDir.xml`, contrôle `/ctl/ContentDir`, événements `/evt/ContentDir`
-- **Connection Manager** : `/ConnectionMgr.xml`, contrôle `/ctl/ConnectionMgr`, événements `/evt/ConnectionMgr`
-- **X_MS_MediaReceiverRegistrar** (optionnel) : `/X_MS_MediaReceiverRegistrar.xml` et URLs associées
-
-Les descriptions sont générées dynamiquement (URLs, UUID, nom convivial, interfaces).
-
-### 4.3 Répertoire de contenu (Content Directory)
-
-- **Browse** : parcours du répertoire média par ObjectID.  
-  - ObjectID = chemin relatif sous `media_dir` (chaîne vide = racine).  
-  - Réponse DIDL-Lite avec dossiers (`container`) et fichiers reconnus (`item`), avec pagination (StartingIndex, RequestedCount).
-- **GetSearchCapabilities** : renvoie une chaîne vide (recherche non supportée).
-- **GetSortCapabilities** : renvoie une chaîne vide (tri non supporté).
-- **GetProtocolInfo** : renvoie la liste des profils MIME supportés (dérivée des types dans `mime.c`).
-- **Search** : non supporté (réponse d’erreur appropriée).
-
-### 4.4 Diffusion des médias (streaming)
-
-- **URL de lecture** : les items sont accessibles via `/MediaItems/<chemin_relatif>`.
-- **HTTP** : GET avec prise en charge des **Range** pour la reprise et le time-seek.
-- **En-têtes DLNA** : `Content-Type`, `Transfer Mode`, `TimeSeekRange.dlna.org` le cas échéant.
-- **Sous-titres** : recherche automatique d’un fichier `.srt` homonyme pour un média et envoi de l’URL en en-tête (ex. `CaptionInfo.sec`).
-- **Envoi des fichiers** : utilisation de `sendfile()` (Linux, etc.) lorsque disponible pour de bonnes performances.
-
-### 4.5 Icônes du dispositif
-
-- **URL** : `/icons/<nom>` (ex. `sm.png`, `lrg.png`, `sm.jpg`, `lrg.jpg`).
-- Icônes embarquées (données dans `icons.h`).
-
-### 4.6 Événements UPnP (GENA)
-
-- **SUBSCRIBE** : enregistrement des abonnés avec Callback et Timeout.
-- **UNSUBSCRIBE** : désabonnement via SID.
-- Gestion des timeouts et envoi des notifications aux abonnés (intégration dans la boucle principale avec `select`).
+- No **database** and no **search** (Search).
+- No server-side **sorting** (GetSortCapabilities returns an empty list).
+- No **thumbnails** and no **format conversion**.
+- No **multiple directories**: a single `media_dir` per instance.
 
 ---
 
-## 5. Configuration et exécution
+## 3. Users and actors
 
-### 5.1 Options obligatoires
+| Actor | Description |
+|-------|-------------|
+| **Administrator** | Installs and configures the server (configuration file, command-line options). |
+| **DLNA client / Renderer** | TV, network player or mobile app that discovers the server via SSDP and browses / plays the media. |
 
-- **`-D` / `--media-dir`** : répertoire à publier (obligatoire).
+---
 
-### 5.2 Options de configuration
+## 4. Main features
 
-| Option | Description | Défaut |
-|--------|-------------|--------|
-| `-f` / `--config-file` | Fichier de configuration (format `cle=valeur`) | — |
-| `-p` / `--port` | Port HTTP (1–65535) | 2800 |
-| `-i` / `--network-interface` | Interfaces (liste séparée par des virgules) | Toutes |
-| `-c` / `--max-connections` | Nombre max de transferts de fichiers simultanés | 16 |
-| `--max-connections-per-ip` | Nombre max de transferts simultanés pour un même client | 8 |
-| `--transfer-timeout` | Secondes sans progression avant coupure d'un transfert (0 = jamais) | 0 |
-| `-t` / `--notify-interval` | Intervalle des annonces SSDP (secondes) | 895 |
-| `-U` / `--uuid` | UUID du dispositif | Généré si non fourni |
-| `-F` / `--friendly-name` | Nom affiché sur les clients | Hostname (sans domaine) |
-| `-u` / `--user` | Utilisateur (uid ou nom) sous lequel tourner | Utilisateur courant |
-| `-L` / `--log-file` | Fichier de log | — |
-| `-l` / `--log-level` | Niveau : off, error, info, debug | — |
-| `-P` / `--pid-file` | Fichier PID | — |
-| `-d` / `--debug` | Mode debug (pas de démonisation, log debug) | — |
-| `-v` / `--verbose` | Messages verbeux | — |
-| `-S` / `--mode-systemd` | Mode compatible systemd (premier plan, pas de timestamps) | — |
-| `-g` / `--foreground` | Rester au premier plan | — |
+### 4.1 UPnP discovery (SSDP)
 
-### 5.3 Fichier de configuration
+- **Periodic announcements**: the server sends SSDP NOTIFY messages on the multicast address `239.255.255.250:1900` at a configurable interval (`notify_interval`, default 895 s).
+- **M-SEARCH responses**: clients' SSDP requests are handled (device and service search).
+- **Bye-bye**: at shutdown, SSDP "bye" messages are sent to remove the server from the list of visible devices.
 
-Format : une option par ligne, `nom=valeur`. Les tirets en ligne de commande s’écrivent avec des underscores (ex. `media_dir`, `log_file`). Exemple :
+### 4.2 Device and service description (UPnP)
+
+The server exposes the XML documents required for a DLNA Media Server:
+
+- **Root Device**: `/rootDesc.xml`
+- **Content Directory**: `/ContentDir.xml`, control `/ctl/ContentDir`, events `/evt/ContentDir`
+- **Connection Manager**: `/ConnectionMgr.xml`, control `/ctl/ConnectionMgr`, events `/evt/ConnectionMgr`
+- **X_MS_MediaReceiverRegistrar** (optional): `/X_MS_MediaReceiverRegistrar.xml` and associated URLs
+
+The descriptions are generated dynamically (URLs, UUID, friendly name, interfaces).
+
+### 4.3 Content Directory
+
+- **Browse**: browsing of the media directory by ObjectID.  
+  - ObjectID = path relative to `media_dir` (empty string = root).  
+  - DIDL-Lite response with folders (`container`) and recognised files (`item`), with pagination (StartingIndex, RequestedCount).
+- **GetSearchCapabilities**: returns an empty string (search not supported).
+- **GetSortCapabilities**: returns an empty string (sorting not supported).
+- **GetProtocolInfo**: returns the list of supported MIME profiles (derived from the types in `mime.c`).
+- **Search**: not supported (appropriate error response).
+
+### 4.4 Media streaming
+
+- **Playback URL**: items are available at `/MediaItems/<relative_path>`.
+- **HTTP**: GET with support for **Range** for resuming and time-seeking.
+- **DLNA headers**: `Content-Type`, `Transfer Mode`, `TimeSeekRange.dlna.org` where applicable.
+- **Subtitles**: automatic lookup of a `.srt` file with the same name as a media file, and sending of its URL in a header (e.g. `CaptionInfo.sec`).
+- **File sending**: use of `sendfile()` (Linux, etc.) when available, for good performance.
+
+### 4.5 Device icons
+
+- **URL**: `/icons/<name>` (e.g. `sm.png`, `lrg.png`, `sm.jpg`, `lrg.jpg`).
+- Embedded icons (data in `icons.h`).
+
+### 4.6 UPnP events (GENA)
+
+- **SUBSCRIBE**: registration of subscribers with Callback and Timeout.
+- **UNSUBSCRIBE**: unsubscription via SID.
+- Timeout handling and sending of notifications to subscribers (integrated in the main loop with `select`).
+
+---
+
+## 5. Configuration and execution
+
+### 5.1 Mandatory options
+
+- **`-D` / `--media-dir`**: directory to publish (mandatory).
+
+### 5.2 Configuration options
+
+| Option | Description | Default |
+|--------|-------------|---------|
+| `-f` / `--config-file` | Configuration file (`key=value` format) | — |
+| `-p` / `--port` | HTTP port (1–65535) | 2800 |
+| `-i` / `--network-interface` | Interfaces (comma-separated list) | All |
+| `-c` / `--max-connections` | Max number of simultaneous file transfers | 16 |
+| `--max-connections-per-ip` | Max number of simultaneous transfers for a single client | 8 |
+| `--transfer-timeout` | Seconds without progress before a transfer is cut off (0 = never) | 0 |
+| `-t` / `--notify-interval` | SSDP announcement interval (seconds) | 895 |
+| `-U` / `--uuid` | Device UUID | Generated if not provided |
+| `-F` / `--friendly-name` | Name shown on clients | Hostname (without domain) |
+| `-u` / `--user` | User (uid or name) to run as | Current user |
+| `-L` / `--log-file` | Log file | — |
+| `-l` / `--log-level` | Level: off, error, info, debug | — |
+| `-P` / `--pid-file` | PID file | — |
+| `-d` / `--debug` | Debug mode (no daemonisation, debug log) | — |
+| `-v` / `--verbose` | Verbose messages | — |
+| `-S` / `--mode-systemd` | systemd-compatible mode (foreground, no timestamps) | — |
+| `-g` / `--foreground` | Stay in the foreground | — |
+
+### 5.3 Configuration file
+
+Format: one option per line, `name=value`. Dashes on the command line are written as underscores (e.g. `media_dir`, `log_file`). Example:
 
 ```ini
 media_dir=/var/media
@@ -132,53 +132,53 @@ pid_file=/var/run/microdlna.pid
 log_file=/var/log/microdlna.log
 ```
 
-### 5.4 Comportement au démarrage
+### 5.4 Startup behaviour
 
-- Résolution de `media_dir` en chemin absolu (`realpath`) au premier accès ; le répertoire peut être absent au démarrage.
-- Ouverture du socket SSDP (réception UDP 1900) et du socket HTTP (TCP, port configuré).
-- Chargement des interfaces réseau (optionnel : restriction à une liste).
-- Au premier accès au répertoire média, `chdir(media_dir)` ; si le répertoire n’existe pas, les requêtes Browse ou lecture échouent (503 / 404 selon le cas).
+- `media_dir` is resolved to an absolute path (`realpath`) on first access; the directory may be absent at startup.
+- Opening of the SSDP socket (UDP receive 1900) and the HTTP socket (TCP, configured port).
+- Loading of the network interfaces (optional: restriction to a list).
+- On first access to the media directory, `chdir(media_dir)`; if the directory does not exist, Browse or playback requests fail (503 / 404 depending on the case).
 
-### 5.5 Signaux
+### 5.5 Signals
 
-- **SIGTERM / SIGINT** : arrêt propre (goodbye SSDP, fermeture des sockets, suppression du fichier PID).
-- **SIGHUP** : rechargement des interfaces réseau (sockets SSDP notify).
-- **SIGPIPE** : ignoré.
-
----
-
-## 6. Types de médias reconnus
-
-Les types sont définis dans `mime.c` par extension. Principaux exemples :
-
-- **Vidéo** : avi, mkva, mkv, mp4, m4v, mov, webm, wmv, etc.
-- **Audio** : aac, flac, mp3, oga, ogg, wav, wma, etc.
-- **Image** : bmp, gif, jpeg, jpg, png, webp, etc.
-
-Les fichiers dont l’extension n’est pas reconnue sont **ignorés** dans le listing (Browse) et ne sont pas servis comme items média.
+- **SIGTERM / SIGINT**: clean shutdown (SSDP goodbye, sockets closed, PID file removed).
+- **SIGHUP**: reload of the network interfaces (SSDP notify sockets).
+- **SIGPIPE**: ignored.
 
 ---
 
-## 7. Sécurité et contraintes
+## 6. Recognised media types
 
-- **Confinement du chemin** : tout chemin (ObjectID, URL de fichier) est validé pour rester sous `media_dir` (pas de sortie par `..` ou liens symboliques non résolus).
-- **Filtrage par interface** : les connexions HTTP peuvent être limitées aux interfaces configurées ; les connexions depuis une IP non autorisée sont rejetées (sauf localhost).
-- **Droits** : le serveur peut passer sous un utilisateur donné (`-u`) après avoir ouvert les sockets (droits réduits pour la suite de l’exécution).
+Types are defined in `mime.c` by extension. Main examples:
 
----
+- **Video**: avi, mkva, mkv, mp4, m4v, mov, webm, wmv, etc.
+- **Audio**: aac, flac, mp3, oga, ogg, wav, wma, etc.
+- **Image**: bmp, gif, jpeg, jpg, png, webp, etc.
 
-## 8. Limites et dépendances techniques
-
-- **Un seul répertoire média** par instance.
-- **Pas de cache** : chaque Browse lit le système de fichiers à la demande.
-- **Pas de transcodage** : les clients doivent accepter les formats natifs.
-- **Threads** : une connexion HTTP par requête, traitée dans un thread dédié ; `max_connections` plafonne les transferts de fichiers simultanés, 4 threads supplémentaires restant disponibles pour la navigation et les descriptions.
-- **Build** : C11, pthreads, compilation via GNU `make` (pas de dépendances externes au-delà de la libc et des headers POSIX/Linux).
+Files whose extension is not recognised are **ignored** in the listing (Browse) and are not served as media items.
 
 ---
 
-## 9. Références
+## 7. Security and constraints
 
-- README du projet
-- Page de manuel `microdlnad.8` (générée depuis `microdlna.pod`)
-- Standards : UPnP Device Architecture, UPnP AV ContentDirectory, DLNA Guidelines
+- **Path confinement**: every path (ObjectID, file URL) is validated to stay under `media_dir` (no escape via `..` or unresolved symbolic links).
+- **Interface filtering**: HTTP connections can be limited to the configured interfaces; connections from an unauthorised IP are rejected (except localhost).
+- **Privileges**: the server can switch to a given user (`-u`) after opening the sockets (reduced rights for the rest of its execution).
+
+---
+
+## 8. Technical limits and dependencies
+
+- **A single media directory** per instance.
+- **No cache**: each Browse reads the file system on demand.
+- **No transcoding**: clients must accept the native formats.
+- **Threads**: one HTTP connection per request, handled in a dedicated thread; `max_connections` caps simultaneous file transfers, with 4 additional threads remaining available for browsing and descriptions.
+- **Build**: C11, pthreads, built with GNU `make` (no external dependencies beyond libc and the POSIX/Linux headers).
+
+---
+
+## 9. References
+
+- Project README
+- `microdlnad.8` man page (generated from `microdlna.pod`)
+- Standards: UPnP Device Architecture, UPnP AV ContentDirectory, DLNA Guidelines

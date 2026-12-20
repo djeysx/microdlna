@@ -1,34 +1,33 @@
-# Tests fonctionnels — MicroDLNA
+# Functional tests — MicroDLNA
 
-Complète les [tests unitaires](TESTS.md) : ceux-ci ne lancent jamais le
-vrai binaire (`microdlna.o` n'est jamais lié, `main()` n'existe pas dans
-les binaires de test). Les tests fonctionnels lancent le vrai
-`microdlnad` comme un processus séparé et lui parlent par de vraies
-sockets (HTTP/SOAP en TCP, SSDP en UDP), pour vérifier le comportement de
-bout en bout — y compris sous AddressSanitizer/UBSan et ThreadSanitizer en
-conditions de trafic réel.
+Complements the [unit tests](TESTS.md): those never launch the real
+binary (`microdlna.o` is never linked, `main()` does not exist in the test
+binaries). The functional tests launch the real `microdlnad` as a separate
+process and talk to it over real sockets (HTTP/SOAP over TCP, SSDP over
+UDP), to check end-to-end behaviour — including under
+AddressSanitizer/UBSan and ThreadSanitizer with real traffic.
 
-## Lancer les tests
+## Running the tests
 
 ```sh
-make check-functional                            # serveur sous ASan/UBSan
-make check-functional-tsan                       # serveur sous ThreadSanitizer
+make check-functional                            # server under ASan/UBSan
+make check-functional-tsan                       # server under ThreadSanitizer
 ```
 
-`check-functional` construit d'abord une copie de `microdlnad` compilée
-avec `-fsanitize=address,undefined` (dans
-`build/tests/functional/sanitized/`, jamais `build/microdlnad`), puis lance
-chaque binaire `build/tests/functional/bin/ftest_*` contre elle.
-`check-functional-tsan` fait de même avec `-fsanitize=thread` (dans
-`build/tests/functional/tsan/` — ASan et TSan ne se combinent pas) et
-`TSAN_OPTIONS="halt_on_error=1 exitcode=66"` : à la première data race, le
-serveur s'arrête en erreur et le test en cours échoue. Les deux sont plus
-lents que `make check` (vrais processus, vraies sockets) : volontairement
-séparés, pas des pré-requis de `check`/`test`. Sur x64, la CI lance les trois
-suites dans trois jobs distincts. Sur arm64 (conteneur Debian Trixie), un seul
-job enchaîne les builds, `check` et `check-functional`, sans ThreadSanitizer.
+`check-functional` first builds a copy of `microdlnad` compiled with
+`-fsanitize=address,undefined` (in
+`build/tests/functional/sanitized/`, never `build/microdlnad`), then runs
+each `build/tests/functional/bin/ftest_*` binary against it.
+`check-functional-tsan` does the same with `-fsanitize=thread` (in
+`build/tests/functional/tsan/` — ASan and TSan cannot be combined) and
+`TSAN_OPTIONS="halt_on_error=1 exitcode=66"`: on the first data race, the
+server stops with an error and the current test fails. Both are slower than
+`make check` (real processes, real sockets): they are deliberately separate,
+not prerequisites of `check`/`test`. On x64, the CI runs the three suites in
+three separate jobs. On arm64 (Debian Trixie container), a single job chains
+the builds, `check` and `check-functional`, without ThreadSanitizer.
 
-Pour déboguer un seul binaire, ou filtrer par nom de test :
+To debug a single binary, or to filter by test name:
 
 ```sh
 MICRODLNAD_BIN=build/tests/functional/sanitized/microdlnad \
@@ -40,126 +39,123 @@ MICRODLNAD_BIN=build/tests/functional/sanitized/microdlnad \
 ```
 tests/functional/
 ├── support/
-│   ├── process.h/.c      # spawn/attente-ready/arrêt de microdlnad
-│   ├── httpclient.h/.c   # client HTTP/1.1 minimal ; http_read_message()
-│   │                       lit aussi une *requête* entrante
-│   ├── eventsink.h/.c    # serveur de callback GENA (reçoit les NOTIFY)
-│   ├── netutil.h/.c      # allocation d'un port TCP libre
-│   ├── fixtures.h/.c     # répertoire média temporaire par test
-│   └── ssdpclient.h/.c   # client M-SEARCH routé via lo, collecte toutes
-│                           les réponses
-├── ftest_rootdesc.c      # descriptions UPnP
-├── ftest_browse.c        # Browse : tri, filtrage, sous-dossiers,
-│                           pagination, noms à échapper, URLs <res>
+│   ├── process.h/.c      # spawn/wait-until-ready/stop of microdlnad
+│   ├── httpclient.h/.c   # minimal HTTP/1.1 client; http_read_message()
+│   │                       also reads an incoming *request*
+│   ├── eventsink.h/.c    # GENA callback server (receives the NOTIFYs)
+│   ├── netutil.h/.c      # allocation of a free TCP port
+│   ├── fixtures.h/.c     # temporary media directory per test
+│   └── ssdpclient.h/.c   # M-SEARCH client routed via lo, collects all
+│                           the responses
+├── ftest_rootdesc.c      # UPnP descriptions
+├── ftest_browse.c        # Browse: sorting, filtering, subfolders,
+│                           pagination, names to escape, <res> URLs
 ├── ftest_fileserve.c     # MediaItems + Range
-├── ftest_http.c          # HEAD, icônes, Host, 501, POST, actions SOAP,
-│                           en-têtes DLNA, sous-titres, erreurs MediaItems
+├── ftest_http.c          # HEAD, icons, Host, 501, POST, SOAP actions,
+│                           DLNA headers, subtitles, MediaItems errors
 ├── ftest_events.c        # GENA SUBSCRIBE/renew/UNSUBSCRIBE/NOTIFY
-├── ftest_config.c        # fichier -f et options CLI visibles/invalides
-├── ftest_boundaries.c    # paramètres hors bornes
-├── ftest_concurrency.c   # max_connections, requêtes concurrentes,
-│                           client muet, Browse pendant saturation
-├── ftest_lifecycle.c     # SIGTERM, SIGINT, SIGHUP, arrêt pendant transfert
-└── ftest_ssdp.c          # M-SEARCH multicast via lo
+├── ftest_config.c        # -f file and visible/invalid CLI options
+├── ftest_boundaries.c    # out-of-range parameters
+├── ftest_concurrency.c   # max_connections, concurrent requests,
+│                           silent client, Browse during saturation
+├── ftest_lifecycle.c     # SIGTERM, SIGINT, SIGHUP, shutdown during transfer
+└── ftest_ssdp.c          # multicast M-SEARCH via lo
 ```
 
-Contrairement aux tests unitaires, ces binaires ne lient **aucun** `.o` de
-microdlna : ils parlent uniquement au processus réel, lancé par
-`mdlna_start()`. `tests/support/test_main.c` est réutilisé tel quel (même
-objet, voir Makefile) ; `tests/support/stubs.c`/`helpers.c` ne le sont pas
-(ils stubent `main()`/les globales, qui ne sont jamais linkés ici — la
-raison d'être ne s'applique pas).
+Unlike the unit tests, these binaries link **no** microdlna `.o`: they only
+talk to the real process, launched by `mdlna_start()`.
+`tests/support/test_main.c` is reused as is (same object, see Makefile);
+`tests/support/stubs.c`/`helpers.c` are not (they stub `main()`/the globals,
+which are never linked here — their reason for existing does not apply).
 
 ## Conventions
 
-- **`mdlna_start()` lance toujours `-i lo`** (avant les arguments propres
-  au test, qui peuvent le remplacer) : le serveur ne sert et n'accepte que
-  sur la boucle locale, quelles que soient les interfaces réelles de la
-  machine.
-- **Chaque test qui ne tue pas volontairement le serveur se termine par
-  `ASSERT_TRUE(mdlna_stop(&proc))`** : sortie avec le statut 0 après
-  SIGTERM, dans le délai de grâce. Un rapport ASan/LSan/UBSan/TSan émis par
-  le serveur (y compris à l'arrêt) fait ainsi échouer le test concerné.
-- `ASSERT_*` ne déroule pas la pile : un test doit appeler `mdlna_stop()`
-  sur tous ses chemins de sortie (un filet `atexit()` dans `process.c` tue
-  les processus restants si un test l'oublie ou plante).
+- **`mdlna_start()` always launches with `-i lo`** (before the test's own
+  arguments, which may override it): the server only serves and accepts on
+  the loopback interface, whatever the machine's real interfaces are.
+- **Every test that does not deliberately kill the server ends with
+  `ASSERT_TRUE(mdlna_stop(&proc))`**: exit with status 0 after SIGTERM,
+  within the grace period. An ASan/LSan/UBSan/TSan report emitted by the
+  server (including at shutdown) therefore fails the test concerned.
+- `ASSERT_*` does not unwind the stack: a test must call `mdlna_stop()` on
+  all its exit paths (an `atexit()` safety net in `process.c` kills the
+  remaining processes if a test forgets or crashes).
 
-## SSDP multicast sans carte réseau réelle
+## Multicast SSDP without a real network card
 
-`getifaddr.c` n'exclut `IFF_LOOPBACK` que si **aucune** interface n'est
-demandée explicitement : avec `-i lo`, le socket de réception SSDP rejoint
-le groupe multicast `239.255.255.250` directement sur `lo`, qui n'a pas de
-filtrage matériel. Le client de test (`ssdpclient.c`) force sa sortie
-multicast sur `lo` via `IP_MULTICAST_IF`, exactement comme le fait
-microdlnad pour sa propre interface. Les réponses M-SEARCH partent en
-unicast (`send_ssdp_response()`, `minissdp.c`), donc le
-`IP_MULTICAST_LOOP=0` du socket `notify` du serveur (qui ne concerne que
-ses propres `NOTIFY` périodiques) n'interfère pas. Fonctionne sans root et
-sans carte réseau réelle — y compris en CI. Le format des NOTIFY eux-mêmes
-est vérifié au niveau unitaire (`tests/test_minissdp.c`).
+`getifaddr.c` excludes `IFF_LOOPBACK` only if **no** interface is
+explicitly requested: with `-i lo`, the SSDP receive socket joins the
+multicast group `239.255.255.250` directly on `lo`, which has no hardware
+filtering. The test client (`ssdpclient.c`) forces its multicast output onto
+`lo` via `IP_MULTICAST_IF`, exactly as microdlnad does for its own
+interface. M-SEARCH responses go out as unicast (`send_ssdp_response()`,
+`minissdp.c`), so the server's `notify` socket `IP_MULTICAST_LOOP=0` (which
+only concerns its own periodic `NOTIFY` messages) does not interfere. This
+works without root and without a real network card — including in CI. The
+format of the NOTIFY messages themselves is checked at the unit level
+(`tests/test_minissdp.c`).
 
-## Comportements caractérisés, non modifiés
+## Behaviours characterised, not modified
 
-Ces tests figent le comportement actuel pour qu'un refactoring ne le change
-pas par accident ; ce ne sont pas des bugs mais des choix à rediscuter :
+These tests pin down the current behaviour so that a refactoring does not
+change it by accident; these are not bugs but choices to be revisited:
 
-- **`BrowseFlag=BrowseMetadata` est ignoré** : le flag n'est jamais parsé
-  (`xmlregex.c` ne connaît que ObjectID/ContainerID/StartingIndex/
-  RequestedCount), une demande de métadonnées renvoie donc la liste des
-  enfants. Fonctionnalité manquante.
-- **Un lien symbolique placé dans `media_dir` expose sa cible**, même hors
-  de `media_dir` : `serve_file()` suit les liens (`stat()`/`open()`).
-  Pratique pour agréger des médias, mais à décider explicitement.
-- **Fichier de configuration** : la valeur va jusqu'au `#` ou à la fin de
-  ligne sans être tronquée à droite (`friendly_name=Salon TV # x` donne
-  `"Salon TV "`), et des espaces autour du `=` rendent l'option inconnue
-  (arrêt au démarrage) — conforme au format documenté `option=value`.
+- **`BrowseFlag=BrowseMetadata` is ignored**: the flag is never parsed
+  (`xmlregex.c` only knows ObjectID/ContainerID/StartingIndex/
+  RequestedCount), so a metadata request returns the list of children.
+  Missing feature.
+- **A symbolic link placed in `media_dir` exposes its target**, even
+  outside `media_dir`: `serve_file()` follows links (`stat()`/`open()`).
+  Convenient for aggregating media, but to be decided explicitly.
+- **Configuration file**: the value runs up to the `#` or the end of the
+  line without being right-trimmed (`friendly_name=Salon TV # x` gives
+  `"Salon TV "`), and spaces around the `=` make the option unknown
+  (stop at startup) — consistent with the documented `option=value` format.
 
-## Défauts de production trouvés et corrigés en écrivant ces tests
+## Production defects found and fixed while writing these tests
 
-Chacun est prouvé par un test qui échouait sur le code d'avant (vérifié en
-remettant temporairement l'ancien code de production en place).
+Each is proven by a test that failed on the previous code (verified by
+temporarily putting the old production code back in place).
 
-- **Détection de la boucle locale cassée sur machines little-endian**
-  (`microdlna.c`) : `clientname.sin_addr.s_addr != INADDR_LOOPBACK`
-  comparait une adresse en network byte order à une constante en host byte
-  order. Dès qu'une interface réelle était configurée, toute connexion HTTP
-  depuis `127.0.0.1` était rejetée (`Rejected HTTP connection from
-  127.0.0.1:...`). Corrigé avec `htonl(INADDR_LOOPBACK)`.
+- **Loopback detection broken on little-endian machines**
+  (`microdlna.c`): `clientname.sin_addr.s_addr != INADDR_LOOPBACK`
+  compared an address in network byte order with a constant in host byte
+  order. As soon as a real interface was configured, every HTTP connection
+  from `127.0.0.1` was rejected (`Rejected HTTP connection from
+  127.0.0.1:...`). Fixed with `htonl(INADDR_LOOPBACK)`.
 
-- **Port tronqué dans les URLs du listing Browse** (`upnpsoap.c`) :
-  `snprintf(listening_port_str, 6, ":%d", ...)` coupait le dernier chiffre
-  de tout port ≥ 10000 (`:15124` → `:1512`). Avec un tel port, aucune URL
-  `<res>` annoncée n'était lisible par un client. Testé par
-  `browse_into_a_subfolder_by_object_id` et
+- **Truncated port in the Browse listing URLs** (`upnpsoap.c`):
+  `snprintf(listening_port_str, 6, ":%d", ...)` cut off the last digit of
+  any port ≥ 10000 (`:15124` → `:1512`). With such a port, no announced
+  `<res>` URL was readable by a client. Tested by
+  `browse_into_a_subfolder_by_object_id` and
   `odd_file_names_are_escaped_and_their_urls_download`.
 
-- **`transferMode.dlna.org: Interactive` inversé** (`serve_file()`,
-  `upnphttp.c`) : le mode Interactive (celui des images) était refusé (406)
-  pour les images et accepté pour les vidéos, l'inverse de l'intention
-  affichée par le message de log et du code minidlna d'origine. Testé par
+- **`transferMode.dlna.org: Interactive` inverted** (`serve_file()`,
+  `upnphttp.c`): Interactive mode (the one for images) was refused (406)
+  for images and accepted for videos, the opposite of the intent shown by
+  the log message and by the original minidlna code. Tested by
   `dlna_request_headers_are_validated`.
 
-- **GENA inutilisable** : la réponse à SUBSCRIBE ne contenait jamais le
-  `SID`, et une URL d'événement inconnue répondait 200 — détails dans
-  [TESTS.md](TESTS.md). Testé de bout en bout par `ftest_events.c`.
+- **GENA unusable**: the response to SUBSCRIBE never contained the
+  `SID`, and an unknown event URL answered 200 — details in
+  [TESTS.md](TESTS.md). Tested end to end by `ftest_events.c`.
 
-- **SIGTERM/SIGINT pouvaient être ignorés jusqu'à `notify_interval`
-  (895 s par défaut)** (`microdlna.c`) : le handler ne faisait que poser
-  `quitting`, et la boucle comptait sur l'interruption de `select()` par le
-  signal. Un signal reçu juste avant l'entrée dans `select()` laissait le
-  processus bloqué jusqu'au timeout suivant. ThreadSanitizer rend cette
-  fenêtre systématique, ce qui l'a révélée. Le handler SIGHUP, lui,
-  appelait `reload_ifaces()` (logs, `malloc`, sockets) depuis le contexte
-  signal — non async-signal-safe, signalé par TSan. Corrigé par un
-  « self-pipe » : les handlers posent un drapeau `sig_atomic_t` et écrivent
-  un octet dans un pipe surveillé par `select()` ; l'arrêt et le
-  rechargement se font dans la boucle principale. Testé par
-  `ftest_lifecycle.c` sous `check-functional-tsan`.
+- **SIGTERM/SIGINT could be ignored until `notify_interval`
+  (895 s by default)** (`microdlna.c`): the handler only set
+  `quitting`, and the loop relied on the signal interrupting `select()`.
+  A signal received just before entering `select()` left the process
+  blocked until the next timeout. ThreadSanitizer makes this window
+  systematic, which revealed it. The SIGHUP handler, for its part,
+  called `reload_ifaces()` (logs, `malloc`, sockets) from the signal
+  context — not async-signal-safe, flagged by TSan. Fixed with a
+  "self-pipe": the handlers set a `sig_atomic_t` flag and write one byte
+  to a pipe watched by `select()`; shutdown and reload happen in the main
+  loop. Tested by `ftest_lifecycle.c` under `check-functional-tsan`.
 
-- **Use-after-free possible à l'arrêt** (`microdlna.c`) : `main()`
-  libérait `media_dir` et la table des interfaces pendant que des threads
-  `serve_file()` détachés pouvaient encore les lire (data race signalée par
-  TSan). L'arrêt attend désormais au plus 1 s la fin des transferts
-  (`wait_for_threads()`, `threads.c`) et ne libère ces globales que si plus
-  aucun thread ne tourne.
+- **Possible use-after-free at shutdown** (`microdlna.c`): `main()`
+  freed `media_dir` and the interface table while detached `serve_file()`
+  threads could still read them (data race reported by TSan). Shutdown now
+  waits at most 1 s for the transfers to finish (`wait_for_threads()`,
+  `threads.c`) and frees these globals only if no thread is running any
+  more.
